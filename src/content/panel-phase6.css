@@ -44,7 +44,7 @@
 .phase6-counter-trigger[aria-disabled="true"]:focus-visible { cursor: not-allowed; }
 .phase6-counter-trigger > strong { flex: 0 0 auto; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .phase6-counter-label { overflow: hidden; color: var(--text-secondary, #565869); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.phase6-counter-popover { position: fixed; z-index: 10000; display: flex; flex-direction: column; width: min(320px, calc(100vw - 24px)); max-height: min(360px, calc(100vh - 24px)); overflow: hidden; padding: 10px; border: 1px solid var(--border-light, #d9dadd); border-radius: 10px; background: var(--main-surface-primary, #fff); color: var(--text-primary, #202123); box-shadow: 0 8px 28px rgb(0 0 0 / 22%); font-size: 12px; }
+.phase6-counter-popover { position: fixed; z-index: 10000; display: flex; flex-direction: column; box-sizing: border-box; width: min(320px, calc(100vw - 24px)); max-height: min(360px, calc(100vh - 24px)); overflow: hidden; padding: 10px; border: 1px solid var(--border-light, #d9dadd); border-radius: 10px; background: var(--main-surface-primary, #fff); color: var(--text-primary, #202123); box-shadow: 0 8px 28px rgb(0 0 0 / 22%); font-size: 12px; }
 @supports (height: 100dvh) { .phase6-counter-popover { max-height: min(360px, calc(100dvh - 24px)); } }
 .phase6-counter-popover-heading { flex: 0 0 auto; padding-bottom: 5px; }
 .phase6-counter-popover-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
