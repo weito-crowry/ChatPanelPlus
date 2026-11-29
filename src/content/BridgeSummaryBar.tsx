@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from 'react';
 import { BridgeSummaryCounter } from './BridgeSummaryCounter.tsx';
+import { BridgeSummaryPopoverController } from './bridge-summary-popover-controller.ts';
 import type { CodexBridgeThread } from '../shared/codexbridge-mcp-protocol.ts';
 import type { CodexBridgeWatchSnapshot } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import type { CodexBridgeWatchSummary } from './codexbridge-watch-summary.ts';
@@ -84,6 +86,12 @@ function notificationDetail(summary: CodexBridgeWatchSummary | null,
 
 export function BridgeSummaryBar({ compact = false, conversationId, watchSummary, connection, runningSummary,
   onAcknowledgeEvents, expanded = false, onToggle }: Props) {
+  const [openCounter, setOpenCounter] = useState<string | null>(null);
+  const popoverControllerRef = useRef<BridgeSummaryPopoverController | null>(null);
+  if (!popoverControllerRef.current) popoverControllerRef.current = new BridgeSummaryPopoverController(setOpenCounter);
+  const popoverController = popoverControllerRef.current;
+  useEffect(() => () => popoverController.dispose(), [popoverController]);
+
   const runningCount = formatRunningThreadCount(runningSummary, connection.targetId, connection.state);
   const targetName = connection.targetName?.trim();
   const connectionLabel = connection.state === 'loading' ? '接続状況を確認中'
@@ -107,15 +115,30 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
         <span className="phase6-bridge-connection">{connectionLabel}</span>
       </div>
       <div className="phase6-bridge-counters" role="group" aria-label="CodexBridge件数">
-        <BridgeSummaryCounter key={runningKey} label="実行中" value={runningCount.value} description={runningCount.title}>
+        <BridgeSummaryCounter key={runningKey} label="実行中" value={runningCount.value} description={runningCount.title}
+          open={openCounter === 'running'} onFocus={() => popoverController.focus('running')}
+          onBlur={(focusInsidePopover) => popoverController.blur('running', focusInsidePopover)}
+          onPointerEnter={() => popoverController.pointerEnter('running')}
+          onPointerLeave={() => popoverController.pointerLeave('running')}
+          onRequestClose={() => popoverController.close('running')}>
           {runningDetail(runningSummary, connection.targetId, connection.state)}
         </BridgeSummaryCounter>
         <BridgeSummaryCounter key={`watch:${watchKey}`} label="監視中" value={watchingCount}
-          description="現在の会話から登録した監視対象と最新状態です。">
+          description="現在の会話から登録した監視対象と最新状態です。" open={openCounter === 'watch'}
+          onFocus={() => popoverController.focus('watch')}
+          onBlur={(focusInsidePopover) => popoverController.blur('watch', focusInsidePopover)}
+          onPointerEnter={() => popoverController.pointerEnter('watch')}
+          onPointerLeave={() => popoverController.pointerLeave('watch')}
+          onRequestClose={() => popoverController.close('watch')}>
           {watchDetail(currentSummary, runningSummary.threads)}
         </BridgeSummaryCounter>
         <BridgeSummaryCounter key={`notification:${watchKey}`} label="通知" value={notificationCount} description={notificationDescription}
-          onActivate={onAcknowledgeEvents} disabled={notificationDisabled}>
+          onActivate={onAcknowledgeEvents} disabled={notificationDisabled} open={openCounter === 'notification'}
+          onFocus={() => popoverController.focus('notification')}
+          onBlur={(focusInsidePopover) => popoverController.blur('notification', focusInsidePopover)}
+          onPointerEnter={() => popoverController.pointerEnter('notification')}
+          onPointerLeave={() => popoverController.pointerLeave('notification')}
+          onRequestClose={() => popoverController.close('notification')}>
           {notificationDetail(currentSummary, runningSummary.threads)}
         </BridgeSummaryCounter>
       </div>

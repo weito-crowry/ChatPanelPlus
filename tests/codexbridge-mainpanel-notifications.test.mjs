@@ -6,8 +6,9 @@ import test from 'node:test';
 const read = (path) => readFile(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
 test('3 counters share summary snapshots in normal and compact bars; hover adds no Bridge request', async () => {
-  const [bar, counter, panel, list, watch, acknowledger] = await Promise.all([
+  const [bar, counter, controller, panel, list, watch, acknowledger] = await Promise.all([
     read('../src/content/BridgeSummaryBar.tsx'), read('../src/content/BridgeSummaryCounter.tsx'),
+    read('../src/content/bridge-summary-popover-controller.ts'),
     read('../src/content/PanelView.tsx'), read('../src/content/CodexBridgeList.tsx'),
     read('../src/content/CodexBridgeWatchPanel.tsx'), read('../src/content/useCodexBridgeEventAcknowledger.ts'),
   ]);
@@ -19,11 +20,19 @@ test('3 counters share summary snapshots in normal and compact bars; hover adds 
   assert.match(watch, /onAcknowledgeEvents\s*,?\s*\}\s*\)/);
   assert.match(acknowledger, /onAcknowledgeEvents\?\.\(handler\)/);
   assert.doesNotMatch(counter, /chrome\.runtime\.sendMessage|CODEX_BRIDGE_MCP_GET_THREADS|CODEX_BRIDGE_WATCH_LIST/);
-  assert.match(counter, /HOVER_OPEN_DELAY_MS\s*=\s*200/);
+  assert.match(controller, /HOVER_OPEN_DELAY_MS\s*=\s*200/);
+  assert.match(bar, /new BridgeSummaryPopoverController/);
+  assert.match(bar, /openCounter === 'running'/);
+  assert.match(bar, /openCounter === 'watch'/);
+  assert.match(bar, /openCounter === 'notification'/);
   assert.match(counter, /onFocus/);
   assert.match(counter, /onPointerEnter/);
   assert.match(counter, /Escape/);
-  assert.match(counter, /function handlePointerLeave\(\) \{ scheduleClose\(\); \}/);
+  assert.match(counter, /onPointerLeave=\{onPointerLeave\}/);
+  assert.doesNotMatch(counter, /openTimer|closeTimer/);
+  assert.match(counter, /onClick=\{\(\) => \{ if \(!disabled\) onActivate\(\); \}\}/);
+  assert.match(counter, /new ResizeObserver\(reposition\)/);
+  assert.match(counter, /visibility: 'hidden'/);
   assert.match(counter, /createPortal/);
   assert.doesNotMatch(bar, /title=\{/);
 });
