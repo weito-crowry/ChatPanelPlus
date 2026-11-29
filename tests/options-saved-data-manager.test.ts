@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { PROJECT_NAME_METADATA_STORAGE_KEY } from '../src/shared/project-names-repository.ts';
 import { CODEX_BRIDGE_MCP_TOKEN_SESSION_KEY } from '../src/shared/codexbridge-mcp-protocol.ts';
 import {
   KNOWN_LOCAL_DATA_KEYS, createSavedDataSnapshot, getOldEventCandidates, hasSavedTokenKey, isKnownLocalStorageChange, maskIdentifier,
@@ -121,6 +122,24 @@ test('canonical project name is not deletable when a legacy alias could restore 
   } }, { tokenPresent: false });
   const names = snapshot.categories.find((item) => item.key === 'chatPanelPlus.projectNames')!;
   assert.deepEqual(names.records.map((record) => record.deletable), [false, false]);
+});
+
+test('saved data manager lists unnamed project IDs and manual names without hiding their IDs', () => {
+  const id = 'g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const namedId = 'g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  assert.ok(KNOWN_LOCAL_DATA_KEYS.includes(PROJECT_NAME_METADATA_STORAGE_KEY));
+  const snapshot = createSavedDataSnapshot({ [PROJECT_NAME_METADATA_STORAGE_KEY]: {
+    version: 1,
+    projects: { [id]: {}, [namedId]: { manualName: '手動の表示名' } },
+  } }, { tokenPresent: false });
+
+  const metadata = snapshot.categories.find((item) => item.key === PROJECT_NAME_METADATA_STORAGE_KEY)!;
+  assert.equal(metadata.status, '利用可能');
+  assert.equal(metadata.deletable, true);
+  assert.deepEqual(metadata.records.map(({ id: projectId, summary, deletable }) => ({ projectId, summary, deletable })), [
+    { projectId: id, summary: '名称未記録', deletable: true },
+    { projectId: namedId, summary: '手動の表示名', deletable: true },
+  ]);
 });
 
 test('malformed monitor records are marked damaged and are not shown as deletable items', () => {

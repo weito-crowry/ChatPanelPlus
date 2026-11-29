@@ -101,31 +101,86 @@ function uniqueNameEvidence(elements: readonly Element[]): ProjectNameEvidence |
   return names.size === 1 ? evidence[0] ?? null : null;
 }
 
-function sidebarProjectNames(document: Document): ReadonlySet<string> {
-  return new Set(Array.from(document.querySelectorAll('div[role]'))
-    .filter((element) => element.getAttribute('role') === 'button')
-    .filter((element) => (element.getAttribute('class') ?? '').split(/\s+/u).includes('sidebar-item'))
-    .filter((element) => isOutsideMain(element))
-    .flatMap((element) => {
-      const name = visibleText(element);
-      return name ? [name] : [];
-    }));
+function isProjectFolderRow(element: Element): boolean {
+  const classes = (element.getAttribute('class') ?? '').split(/\s+/u);
+  return element.tagName.toLowerCase() === 'div'
+    && element.getAttribute('role') === 'button'
+    && classes.includes('sidebar-item')
+    && classes.includes('group/folder-row');
 }
 
-function projectNameForId(document: Document, projectId: string): ProjectNameEvidence | null {
+function listItemAncestors(element: Element): Element[] {
+  const listItems: Element[] = [];
+  let current: Element | null = element;
+  while (current) {
+    if (current.getAttribute('role') === 'listitem') listItems.push(current);
+    current = current.parentElement;
+  }
+  return listItems;
+}
+
+function projectConversationLinksInListItem(listItem: Element): Array<{ element: Element; reference: ConversationReference }> {
+  const anchors = Array.from(listItem.querySelectorAll(PROJECT_LINK_SELECTOR));
+  if (listItem.matches(PROJECT_LINK_SELECTOR)) anchors.unshift(listItem);
+  return anchors.flatMap((link) => {
+    if (isHidden(link) || !isOutsideMain(link)) return [];
+    const pathname = sameOriginPathname(link);
+    const reference = pathname ? conversationReferenceFromPathname(pathname) : null;
+    return reference?.projectId ? [{ element: link, reference }] : [];
+  });
+}
+
+function folderRowsInListItem(listItem: Element): Element[] {
+  const rows = Array.from(listItem.querySelectorAll('div[role]'))
+    .filter((element) => isProjectFolderRow(element) && !isHidden(element));
+  if (isProjectFolderRow(listItem) && !isHidden(listItem)) rows.unshift(listItem);
+  return rows;
+}
+
+function projectNameFromConversationStructure(
+  document: Document,
+  projectId: string,
+  conversationId?: string,
+): ProjectNameEvidence | null {
+  const candidates = new Map<Element, ProjectNameEvidence>();
+  const links = Array.from(document.querySelectorAll(PROJECT_LINK_SELECTOR))
+    .filter((link) => !isHidden(link) && isOutsideMain(link));
+
+  for (const link of links) {
+    const pathname = sameOriginPathname(link);
+    const reference = pathname ? conversationReferenceFromPathname(pathname) : null;
+    if (reference?.projectId !== projectId || (conversationId && reference.conversationId !== conversationId)) continue;
+    for (const listItem of listItemAncestors(link)) {
+      const projectLinks = projectConversationLinksInListItem(listItem);
+      const projectIds = new Set(projectLinks.map(({ reference: itemReference }) => itemReference.projectId));
+      if (projectIds.size !== 1 || !projectIds.has(projectId)) continue;
+      if (conversationId && !projectLinks.some(({ reference: itemReference }) =>
+        itemReference.projectId === projectId && itemReference.conversationId === conversationId)) continue;
+
+      const rows = folderRowsInListItem(listItem);
+      if (rows.length !== 1 || listItemAncestors(rows[0]!)[0] !== listItem) continue;
+      const name = visibleText(rows[0]!);
+      if (name) candidates.set(listItem, { name, element: rows[0]! });
+    }
+  }
+
+  return candidates.size === 1 ? [...candidates.values()][0] ?? null : null;
+}
+
+function projectNameForId(document: Document, projectId: string, conversationId?: string): ProjectNameEvidence | null {
   const matchingProjectLinks = Array.from(document.querySelectorAll(PROJECT_LINK_SELECTOR))
     .filter((link) => !isHidden(link))
     .filter((link) => projectIdFromProjectPathname(sameOriginPathname(link) ?? '') === projectId);
   const sidebarLinks = matchingProjectLinks.filter(isOutsideMain);
-  if (sidebarLinks.length > 0) return uniqueNameEvidence(sidebarLinks);
+  if (sidebarLinks.length > 0) {
+    const directEvidence = uniqueNameEvidence(sidebarLinks);
+    if (directEvidence) return directEvidence;
+    if (sidebarLinks.some((link) => visibleText(link) !== null)) return null;
+  }
 
-  const confirmedSidebarNames = sidebarProjectNames(document);
-  const mainLinks = matchingProjectLinks.filter((link) => {
-    if (isOutsideMain(link)) return false;
-    const name = visibleText(link);
-    return name !== null && confirmedSidebarNames.has(name);
-  });
-  return uniqueNameEvidence(mainLinks);
+  // The folder row and project conversation must belong to the same role=listitem.
+  // This uses semantic grouping, without relying on ancestor depth or layout classes.
+  return projectNameFromConversationStructure(document, projectId, conversationId);
 }
 
 export function resolveProjectContext(document: Document, pathname: string): ResolvedProjectContext | null {
@@ -134,9 +189,11 @@ export function resolveProjectContext(document: Document, pathname: string): Res
     const currentConversation = projectConversationFromPathname(pathname);
     if (currentConversation) {
       const matchingActiveLinks = activeConversationReferences(document, currentConversation.conversationId);
-      if (matchingActiveLinks.some((link) => link.projectId !== null && link.projectId !== urlProjectId)) return null;
+      if (matchingActiveLinks.some((link) => link.projectId !== null && link.projectId !== urlProjectId)) {
+        return { projectId: urlProjectId, evidence: null };
+      }
     }
-    const nameEvidence = projectNameForId(document, urlProjectId);
+    const nameEvidence = projectNameForId(document, urlProjectId, currentConversation?.conversationId);
     return {
       projectId: urlProjectId,
       ...(nameEvidence ? { projectName: nameEvidence.name } : {}),
@@ -150,7 +207,7 @@ export function resolveProjectContext(document: Document, pathname: string): Res
   if (activeLinks.length !== 1 || !activeLinks[0]?.projectId) return null;
 
   const projectId = activeLinks[0].projectId;
-  const nameEvidence = projectNameForId(document, projectId);
+  const nameEvidence = projectNameForId(document, projectId, conversationId);
   return {
     projectId,
     ...(nameEvidence ? { projectName: nameEvidence.name } : {}),

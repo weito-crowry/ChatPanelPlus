@@ -28,6 +28,18 @@ test('Phase6ヘッダーは設定操作を維持し、最小化時も3件数を�
   assert.match(view, /runningSummary=\{runningSummary\}/);
 });
 
+test('panel見出しはプロジェクト名metadata変更を再読込し、ブランド表示を保つ', async () => {
+  const [view, title] = await Promise.all([
+    read('../src/content/PanelView.tsx'),
+    read('../src/content/ProjectPanelTitle.tsx'),
+  ]);
+  assert.match(view, /ChatPanelPlus[\s\S]*?<ProjectPanelTitle\s*\/>/);
+  assert.match(title, /PROJECT_NAMES_STORAGE_KEY/);
+  assert.match(title, /PROJECT_NAME_METADATA_STORAGE_KEY/);
+  assert.match(title, /chrome\.storage\.onChanged\.addListener/);
+  assert.match(title, /controller\.refreshNow\(\)/);
+});
+
 test('A/B/Cカードは既存のowner・ACK・最終回答契約を保つ', async () => {
   const [list, watch, notifications] = await Promise.all([
     read('../src/content/CodexBridgeList.tsx'),

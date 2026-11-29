@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { createChromeProjectNamesRepository } from '../shared/project-names-repository.ts';
+import {
+  createChromeProjectNamesRepository,
+  PROJECT_NAME_METADATA_STORAGE_KEY,
+  PROJECT_NAMES_STORAGE_KEY,
+} from '../shared/project-names-repository.ts';
 import { DEFAULT_PROJECT_PANEL_TITLE, ProjectTitleController } from './project-title-controller.ts';
 
 export function ProjectPanelTitle() {
@@ -13,7 +17,16 @@ export function ProjectPanelTitle() {
       onTitleChange: setTitle,
     });
     controller.start();
-    return () => controller.dispose();
+    const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+      if (areaName === 'local' && (PROJECT_NAMES_STORAGE_KEY in changes || PROJECT_NAME_METADATA_STORAGE_KEY in changes)) {
+        controller.refreshNow();
+      }
+    };
+    chrome.storage.onChanged.addListener(onStorageChanged);
+    return () => {
+      chrome.storage.onChanged.removeListener(onStorageChanged);
+      controller.dispose();
+    };
   }, []);
 
   return <span title={title}>{title}</span>;

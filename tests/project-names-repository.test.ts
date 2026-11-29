@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PROJECT_NAMES_STORAGE_KEY, ProjectNamesRepository } from '../src/shared/project-names-repository.ts';
+import { formatProjectNameLabel, PROJECT_NAMES_STORAGE_KEY, ProjectNamesRepository } from '../src/shared/project-names-repository.ts';
 import { PROJECT_ALPHA_ID, PROJECT_BETA_ID } from './project-dom-fixture.ts';
 
 class FakeStorage {
@@ -11,6 +11,11 @@ class FakeStorage {
   }
   async set(items: Record<string, unknown>): Promise<void> { Object.assign(this.data, items); }
 }
+
+test('同じ表示名でもIDを併記し、未記録IDも選択時に識別できる', () => {
+  assert.equal(formatProjectNameLabel(PROJECT_ALPHA_ID, '同名プロジェクト'), `同名プロジェクト (${PROJECT_ALPHA_ID})`);
+  assert.equal(formatProjectNameLabel(PROJECT_BETA_ID), `名称未記録 (${PROJECT_BETA_ID})`);
+});
 
 test('Project名を独立キーに保存し同じIDの名称変更と別IDの名称を保持する', async () => {
   const storage = new FakeStorage({ [PROJECT_NAMES_STORAGE_KEY]: { [PROJECT_BETA_ID]: 'Beta' } });
@@ -98,4 +103,98 @@ test('不正ID・空のProject名はキャッシュに書き込まない', async
   assert.deepEqual(await repository.saveName('custom-gpt', 'GPT名'), { ok: false, reason: 'invalid-entry' });
   assert.deepEqual(await repository.saveName(PROJECT_ALPHA_ID, '  '), { ok: false, reason: 'invalid-entry' });
   assert.deepEqual(storage.data, {});
+});
+
+const PROJECT_NAME_METADATA_KEY = 'chatPanelPlus.projectNameMetadata.v1';
+
+test('既存の自動名称mapは形式を変えずProjectNameStateとして読み込む', async () => {
+  const storage = new FakeStorage({ [PROJECT_NAMES_STORAGE_KEY]: { [PROJECT_ALPHA_ID]: '自動Alpha' } });
+  const repository = new ProjectNamesRepository(storage);
+
+  assert.deepEqual(await repository.loadState(), {
+    ok: true,
+    names: { [PROJECT_ALPHA_ID]: '自動Alpha' },
+    automaticNames: { [PROJECT_ALPHA_ID]: '自動Alpha' },
+    manualNames: {},
+    projectIds: [PROJECT_ALPHA_ID],
+  });
+  assert.deepEqual(storage.data[PROJECT_NAMES_STORAGE_KEY], { [PROJECT_ALPHA_ID]: '自動Alpha' });
+  assert.equal(PROJECT_NAME_METADATA_KEY in storage.data, false);
+});
+
+test('未解決Project IDを名称なしで登録し既存の自動名称mapを変更しない', async () => {
+  const storage = new FakeStorage({ [PROJECT_NAMES_STORAGE_KEY]: { [PROJECT_ALPHA_ID]: '自動Alpha' } });
+  const repository = new ProjectNamesRepository(storage);
+
+  assert.deepEqual(await repository.registerProjectId(PROJECT_BETA_ID), { ok: true });
+  assert.deepEqual(storage.data[PROJECT_NAME_METADATA_KEY], {
+    version: 1,
+    projects: { [PROJECT_BETA_ID]: {} },
+  });
+  assert.deepEqual(storage.data[PROJECT_NAMES_STORAGE_KEY], { [PROJECT_ALPHA_ID]: '自動Alpha' });
+  assert.deepEqual(await repository.loadState(), {
+    ok: true,
+    names: { [PROJECT_ALPHA_ID]: '自動Alpha' },
+    automaticNames: { [PROJECT_ALPHA_ID]: '自動Alpha' },
+    manualNames: {},
+    projectIds: [PROJECT_ALPHA_ID, PROJECT_BETA_ID],
+  });
+});
+
+test('手動名が自動名より優先し解除後に最新の自動名へ戻る', async () => {
+  const storage = new FakeStorage({ [PROJECT_NAMES_STORAGE_KEY]: { [PROJECT_ALPHA_ID]: '自動Alpha' } });
+  const repository = new ProjectNamesRepository(storage);
+  await repository.registerProjectId(PROJECT_ALPHA_ID);
+
+  assert.deepEqual(await repository.saveManualName(PROJECT_ALPHA_ID, null, '手動Alpha'), { ok: true });
+  assert.deepEqual(await repository.loadState(), {
+    ok: true,
+    names: { [PROJECT_ALPHA_ID]: '手動Alpha' },
+    automaticNames: { [PROJECT_ALPHA_ID]: '自動Alpha' },
+    manualNames: { [PROJECT_ALPHA_ID]: '手動Alpha' },
+    projectIds: [PROJECT_ALPHA_ID],
+  });
+
+  assert.deepEqual(await repository.saveName(PROJECT_ALPHA_ID, '自動Alpha新名称'), { ok: true });
+  const afterAutomaticUpdate = await repository.loadState();
+  assert.equal(afterAutomaticUpdate.ok, true);
+  if (afterAutomaticUpdate.ok) assert.deepEqual(afterAutomaticUpdate.names, { [PROJECT_ALPHA_ID]: '手動Alpha' });
+  assert.deepEqual(await repository.clearManualName(PROJECT_ALPHA_ID, '手動Alpha'), { ok: true });
+  assert.deepEqual(await repository.loadState(), {
+    ok: true,
+    names: { [PROJECT_ALPHA_ID]: '自動Alpha新名称' },
+    automaticNames: { [PROJECT_ALPHA_ID]: '自動Alpha新名称' },
+    manualNames: {},
+    projectIds: [PROJECT_ALPHA_ID],
+  });
+});
+
+test('自動名がないProjectの手動名解除後もIDを保持し名称未記録に戻る', async () => {
+  const storage = new FakeStorage();
+  const repository = new ProjectNamesRepository(storage);
+  await repository.registerProjectId(PROJECT_BETA_ID);
+  await repository.saveManualName(PROJECT_BETA_ID, null, '仮の表示名');
+
+  assert.deepEqual(await repository.clearManualName(PROJECT_BETA_ID, '仮の表示名'), { ok: true });
+  assert.deepEqual(await repository.loadState(), {
+    ok: true,
+    names: {},
+    automaticNames: {},
+    manualNames: {},
+    projectIds: [PROJECT_BETA_ID],
+  });
+});
+
+test('手動名の競合では他画面の値を上書き・解除しない', async () => {
+  const storage = new FakeStorage({
+    [PROJECT_NAME_METADATA_KEY]: { version: 1, projects: { [PROJECT_ALPHA_ID]: { manualName: '現在の手動名' } } },
+  });
+  const repository = new ProjectNamesRepository(storage);
+
+  assert.deepEqual(await repository.saveManualName(PROJECT_ALPHA_ID, '古い手動名', '別名'), { ok: false, reason: 'conflict' });
+  assert.deepEqual(await repository.clearManualName(PROJECT_ALPHA_ID, '古い手動名'), { ok: false, reason: 'conflict' });
+  assert.deepEqual(storage.data[PROJECT_NAME_METADATA_KEY], {
+    version: 1,
+    projects: { [PROJECT_ALPHA_ID]: { manualName: '現在の手動名' } },
+  });
 });

@@ -6,7 +6,11 @@ import { ConversationPanelStateRepository, type ConversationPanelState } from '.
 import { ConversationStatisticsRepository } from '../../src/shared/conversation-statistics-repository.ts';
 import type { StoredConversationStatistics } from '../../src/shared/conversation-statistics.ts';
 import { ProjectFolderPatternsRepository } from '../../src/shared/project-folder-patterns.ts';
-import { ProjectNamesRepository } from '../../src/shared/project-names-repository.ts';
+import {
+  normalizeProjectNameMetadata,
+  ProjectNamesRepository,
+  PROJECT_NAME_METADATA_STORAGE_KEY,
+} from '../../src/shared/project-names-repository.ts';
 import {
   beginSavedDataRefresh, finishSavedDataRefresh, initialSavedDataRefreshState,
   isSavedDataDeletionAllowed, noteSavedDataChanged, setSavedDataBusy,
@@ -24,12 +28,15 @@ type DeleteSnapshots = {
   statistics: Record<string, StoredConversationStatistics>;
   folders: Record<string, readonly string[]>;
   names: Record<string, string>;
+  metadata: Record<string, string | null>;
 };
 const EMPTY: SavedDataSnapshot = { categories: [], session: { tokenPresent: false } };
-const EMPTY_DELETE_SNAPSHOTS: DeleteSnapshots = { panel: {}, statistics: {}, folders: {}, names: {} };
+const EMPTY_DELETE_SNAPSHOTS: DeleteSnapshots = { panel: {}, statistics: {}, folders: {}, names: {}, metadata: {} };
 const LABELS: Record<string, string> = {
   'chatPanelPlus.config': '共通設定', 'chatPanelPlus.viewState': '共有パネル状態',
-  'chatPanelPlus.projectNames': '保存済みプロジェクト名', 'chatPanelPlus.projectFolderPatterns.v1': 'プロジェクト別フォルダ',
+  'chatPanelPlus.projectNames': '保存済み自動プロジェクト名',
+  'chatPanelPlus.projectNameMetadata.v1': 'プロジェクト名と登録ID',
+  'chatPanelPlus.projectFolderPatterns.v1': 'プロジェクト別フォルダ',
   'chatPanelPlus.panelStateByConversation.v1': '会話別パネル状態', 'chatPanelPlus.statistics': '会話統計',
   'chatPanelPlus.codexBridgeThreadMonitor.v1': 'Bridge監視・終了イベント',
   'chatPanelPlus.answerCompletionSoundAssets': '登録済み音源',
@@ -50,7 +57,7 @@ export function OptionsDataManager({ active }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<readonly PendingDelete[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const deletionSnapshots = useRef<DeleteSnapshots>({ panel: {}, statistics: {}, folders: {}, names: {} });
+  const deletionSnapshots = useRef<DeleteSnapshots>(EMPTY_DELETE_SNAPSHOTS);
   const locks = useMemo(makeLocks, []);
 
   function updateRefreshState(next: typeof initialSavedDataRefreshState) {
@@ -152,6 +159,10 @@ export function OptionsDataManager({ active }: Props) {
         } else if (target.key.endsWith('projectFolderPatterns.v1')) {
           const expected = deletionSnapshots.current.folders[target.id];
           result = expected ? await foldersRepo.deleteProjectPatterns(target.id, expected) : { ok: false, reason: 'missing-snapshot' };
+        } else if (target.key === PROJECT_NAME_METADATA_STORAGE_KEY) {
+          const expected = deletionSnapshots.current.metadata[target.id];
+          result = Object.hasOwn(deletionSnapshots.current.metadata, target.id)
+            ? await namesRepo.deleteProjectMetadata(target.id, expected ?? null) : { ok: false, reason: 'missing-snapshot' };
         } else {
           const expected = deletionSnapshots.current.names[target.id];
           result = expected ? await namesRepo.deleteName(target.id, expected) : { ok: false, reason: 'missing-snapshot' };
@@ -208,7 +219,7 @@ export function OptionsDataManager({ active }: Props) {
         </div>}
       </div>}
     </>}
-    <p className="data-note">chatpanelplus-settings.jsonはタブ・ボタン等の設定ファイルです。全保存領域のバックアップではなく、プロジェクト別フォルダ設定やMCP tokenを含みません。</p>
+    <p className="data-note">chatpanelplus-settings.jsonはタブ・ボタン等の設定ファイルです。全保存領域のバックアップではなく、プロジェクト別表示名・フォルダ設定やMCP tokenを含みません。</p>
   </section>;
 }
 
@@ -217,6 +228,7 @@ function buildDeleteSnapshots(data: Record<string, unknown>): DeleteSnapshots {
   const statistics: DeleteSnapshots['statistics'] = {};
   const folders: DeleteSnapshots['folders'] = {};
   const names: DeleteSnapshots['names'] = {};
+  const metadataSnapshot: DeleteSnapshots['metadata'] = {};
   const panelValue = data['chatPanelPlus.panelStateByConversation.v1'];
   if (isRecord(panelValue) && isRecord(panelValue.conversations)) for (const [id, state] of Object.entries(panelValue.conversations)) {
     if (isRecord(state) && typeof state.minimized === 'boolean') panel[id] = state as unknown as ConversationPanelState;
@@ -231,12 +243,16 @@ function buildDeleteSnapshots(data: Record<string, unknown>): DeleteSnapshots {
   }
   const nameValue = data['chatPanelPlus.projectNames'];
   if (isRecord(nameValue)) for (const [id, value] of Object.entries(nameValue)) if (typeof value === 'string') names[id] = value;
-  return { panel, statistics, folders, names };
+  const metadataValue = data[PROJECT_NAME_METADATA_STORAGE_KEY];
+  const metadata = metadataValue === undefined ? { projects: {}, manualNames: {} } : normalizeProjectNameMetadata(metadataValue);
+  if (metadata) for (const id of Object.keys(metadata.projects)) metadataSnapshot[id] = metadata.manualNames[id] ?? null;
+  return { panel, statistics, folders, names, metadata: metadataSnapshot };
 }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 function deletionImpact(key: string): string {
   if (key.endsWith('panelStateByConversation.v1')) return 'この会話1件のパネル表示状態を削除します。統計・Bridge通知は残ります。';
   if (key.endsWith('.statistics')) return 'この会話1件の保存済み統計を削除します。パネル状態・Bridge通知は残ります。';
   if (key.endsWith('projectFolderPatterns.v1')) return 'このプロジェクトIDのフォルダパターン登録だけを削除します。';
+  if (key === PROJECT_NAME_METADATA_STORAGE_KEY) return 'このプロジェクトIDの手動表示名と名前未記録ID登録だけを削除します。自動取得名・フォルダパターンは残ります。';
   return 'このプロジェクトIDに保存された表示名だけを削除します。';
 }
