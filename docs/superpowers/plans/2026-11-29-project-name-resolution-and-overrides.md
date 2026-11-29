@@ -74,4 +74,18 @@
 - [x] Run `pnpm test` (934 tests passed; the script ran the complete four-target build), `pnpm build`, `pnpm lint`, and `pnpm typecheck`; `pnpm lint` includes the source-size check.
 - [x] Run `git diff --check` and inspect the complete diff and file-size limits.
 - [x] Commit the implementation on `codex/project-name-resolution-20261129` (`368e27d`) and push it to `origin`.
-- [x] Leave `main` unmerged pending the user's real Chrome acceptance.
+- [x] Keep `main` unmerged until user acceptance; acceptance was received on 2026-11-29 and merge was authorized in the follow-up.
+
+## User Chrome acceptance
+
+Reported by the user on 2026-11-29 for implementation HEAD `c2b3d8cb32d0a74c9ca35a00fe0c76a75ec6eea3`. All seven checks passed in the user's regular Chrome profile:
+
+1. Project name auto-detection appears in the panel heading.
+2. The project appears in the Options project list.
+3. The project appears in Bridge filter candidates.
+4. A manual display-name change is reflected.
+5. The manual name remains after F5.
+6. Clearing the manual name restores the detected automatic name.
+7. Work-folder settings continue to work for the project.
+
+This is a user-reported live acceptance result; it was not independently repeated from this checkout. The separate final-answer auto-reflection issue was outside this change and remains unmodified.
