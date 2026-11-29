@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ProjectNamesRepository, createChromeProjectNamesRepository } from '../shared/project-names-repository.ts';
+import {
+  ProjectNamesRepository,
+  PROJECT_NAME_METADATA_STORAGE_KEY,
+  createChromeProjectNamesRepository,
+  formatProjectNameLabel,
+  type ProjectNamesState,
+} from '../shared/project-names-repository.ts';
 import {
   createChromeProjectFolderPatternsRepository,
   filterThreadsByFolderPatterns,
@@ -22,7 +28,7 @@ export function CodexBridgeProjectFolderFilter({
   currentProjectId?: string | null;
   onSelectThread: (thread: CodexBridgeThread) => void;
 }>) {
-  const [projectNames, setProjectNames] = useState<Readonly<Record<string, string>>>({});
+  const [namesState, setNamesState] = useState<ProjectNamesState>({ names: {}, automaticNames: {}, manualNames: {}, projectIds: [] });
   const [patternsByProject, setPatternsByProject] = useState<Readonly<Record<string, readonly string[]>>>({});
   const [loadError, setLoadError] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -37,22 +43,23 @@ export function CodexBridgeProjectFolderFilter({
     const load = async () => {
       const request = ++generation.current;
       const [names, patterns] = await Promise.all([
-        namesRepository.current!.loadNames(), patternsRepository.current!.loadPatterns(),
+        namesRepository.current!.loadState(), patternsRepository.current!.loadPatterns(),
       ]);
       if (!active || generation.current !== request) return;
       if (!names.ok || !patterns.ok) {
-        setProjectNames({});
+        setNamesState({ names: {}, automaticNames: {}, manualNames: {}, projectIds: [] });
         setPatternsByProject({});
         setLoadError('保存済みプロジェクト設定を読み込めません。');
         return;
       }
-      setProjectNames(names.names);
+      setNamesState({ names: names.names, automaticNames: names.automaticNames, manualNames: names.manualNames, projectIds: names.projectIds });
       setPatternsByProject(patterns.patternsByProject);
       setLoadError('');
     };
     void load();
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area === 'local' && ('chatPanelPlus.projectNames' in changes
+        || PROJECT_NAME_METADATA_STORAGE_KEY in changes
         || 'chatPanelPlus.projectFolderPatterns.v1' in changes)) void load();
     };
     chrome.storage.onChanged.addListener(changed);
@@ -60,13 +67,13 @@ export function CodexBridgeProjectFolderFilter({
   }, []);
 
   const choices = useMemo<readonly ProjectChoice[]>(() => {
-    const ids = new Set([...Object.keys(projectNames), ...Object.keys(patternsByProject)]);
+    const ids = new Set([...namesState.projectIds, ...Object.keys(patternsByProject)]);
     if (isProjectId(currentProjectId)) ids.add(currentProjectId.toLowerCase());
     return [...ids].sort().map((id) => ({
       id,
-      label: projectNames[id]?.trim() || `名称未記録 (${id})`,
+      label: formatProjectNameLabel(id, namesState.names[id]),
     }));
-  }, [currentProjectId, patternsByProject, projectNames]);
+  }, [currentProjectId, namesState, patternsByProject]);
   const selectedProject = choices.find((choice) => choice.id === projectId);
   const patterns = projectId ? patternsByProject[projectId] ?? [] : [];
   const visibleThreads = projectId ? filterThreadsByFolderPatterns(threads, patterns) : threads;

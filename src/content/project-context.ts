@@ -101,17 +101,6 @@ function uniqueNameEvidence(elements: readonly Element[]): ProjectNameEvidence |
   return names.size === 1 ? evidence[0] ?? null : null;
 }
 
-function sidebarProjectNames(document: Document): ReadonlySet<string> {
-  return new Set(Array.from(document.querySelectorAll('div[role]'))
-    .filter((element) => element.getAttribute('role') === 'button')
-    .filter((element) => (element.getAttribute('class') ?? '').split(/\s+/u).includes('sidebar-item'))
-    .filter((element) => isOutsideMain(element))
-    .flatMap((element) => {
-      const name = visibleText(element);
-      return name ? [name] : [];
-    }));
-}
-
 function projectNameForId(document: Document, projectId: string): ProjectNameEvidence | null {
   const matchingProjectLinks = Array.from(document.querySelectorAll(PROJECT_LINK_SELECTOR))
     .filter((link) => !isHidden(link))
@@ -119,13 +108,9 @@ function projectNameForId(document: Document, projectId: string): ProjectNameEvi
   const sidebarLinks = matchingProjectLinks.filter(isOutsideMain);
   if (sidebarLinks.length > 0) return uniqueNameEvidence(sidebarLinks);
 
-  const confirmedSidebarNames = sidebarProjectNames(document);
-  const mainLinks = matchingProjectLinks.filter((link) => {
-    if (isOutsideMain(link)) return false;
-    const name = visibleText(link);
-    return name !== null && confirmedSidebarNames.has(name);
-  });
-  return uniqueNameEvidence(mainLinks);
+  // A main-content project link is not sidebar evidence, even when its text
+  // happens to equal an unrelated project's visible sidebar label.
+  return null;
 }
 
 export function resolveProjectContext(document: Document, pathname: string): ResolvedProjectContext | null {
@@ -134,7 +119,9 @@ export function resolveProjectContext(document: Document, pathname: string): Res
     const currentConversation = projectConversationFromPathname(pathname);
     if (currentConversation) {
       const matchingActiveLinks = activeConversationReferences(document, currentConversation.conversationId);
-      if (matchingActiveLinks.some((link) => link.projectId !== null && link.projectId !== urlProjectId)) return null;
+      if (matchingActiveLinks.some((link) => link.projectId !== null && link.projectId !== urlProjectId)) {
+        return { projectId: urlProjectId, evidence: null };
+      }
     }
     const nameEvidence = projectNameForId(document, urlProjectId);
     return {

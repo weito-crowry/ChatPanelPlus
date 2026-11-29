@@ -4,7 +4,7 @@ import { ConversationPanelStateRepository, CONVERSATION_PANEL_STATE_STORAGE_KEY 
 import { ConversationStatisticsRepository } from '../src/shared/conversation-statistics-repository.ts';
 import { createStatisticsStore, mergeConversationStatistics, STATISTICS_STORAGE_KEY } from '../src/shared/conversation-statistics.ts';
 import { ProjectFolderPatternsRepository, PROJECT_FOLDER_PATTERNS_STORAGE_KEY } from '../src/shared/project-folder-patterns.ts';
-import { ProjectNamesRepository, PROJECT_NAMES_STORAGE_KEY } from '../src/shared/project-names-repository.ts';
+import { ProjectNamesRepository, PROJECT_NAMES_STORAGE_KEY, PROJECT_NAME_METADATA_STORAGE_KEY } from '../src/shared/project-names-repository.ts';
 
 class FakeStorage {
   readonly data: Record<string, unknown>;
@@ -65,6 +65,23 @@ test('project name deletion rejects legacy aliases and compares the exact displa
   assert.deepEqual(storage.data[PROJECT_NAMES_STORAGE_KEY], { [id]: 'Alpha', [alias]: 'Alpha' });
   const canonicalOnly = new FakeStorage({ [PROJECT_NAMES_STORAGE_KEY]: { [id]: ' Alpha  Project ' } });
   assert.deepEqual(await new ProjectNamesRepository(canonicalOnly).deleteName(id, ' Alpha  Project '), { ok: true });
+});
+
+test('project metadata deletion preserves automatic names, folder settings, and other project metadata', async () => {
+  const metadata = { version: 1, projects: { [id]: { manualName: '手動Alpha' }, [secondId]: {} } };
+  const patterns = { version: 1, projects: { [id]: ['D:\\Projects\\Alpha'] } };
+  const storage = new FakeStorage({
+    [PROJECT_NAME_METADATA_STORAGE_KEY]: metadata,
+    [PROJECT_NAMES_STORAGE_KEY]: { [id]: '自動Alpha' },
+    [PROJECT_FOLDER_PATTERNS_STORAGE_KEY]: patterns,
+  });
+  const repo = new ProjectNamesRepository(storage);
+
+  assert.deepEqual(await repo.deleteProjectMetadata(id, '別名'), { ok: false, reason: 'conflict' });
+  assert.deepEqual(await repo.deleteProjectMetadata(id, '手動Alpha'), { ok: true });
+  assert.deepEqual(storage.data[PROJECT_NAME_METADATA_STORAGE_KEY], { version: 1, projects: { [secondId]: {} } });
+  assert.deepEqual(storage.data[PROJECT_NAMES_STORAGE_KEY], { [id]: '自動Alpha' });
+  assert.deepEqual(storage.data[PROJECT_FOLDER_PATTERNS_STORAGE_KEY], patterns);
 });
 
 test('deletion operations reuse each repository write lock and corrupted records fail closed', async () => {

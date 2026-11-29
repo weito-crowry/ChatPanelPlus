@@ -35,7 +35,7 @@ test('slug付きProject chat URLでcanonical IDを照合して正式Projectリ�
   assert.equal(context?.projectName, 'ExampleProject');
 });
 
-test('slug付きProject URLで同IDのprojectリンクをmain内に置いても名前を使う', () => {
+test('別のsidebar行に同じ表示文字列があってもmain内projectリンク名を確定しない', () => {
   const document = new FakeProjectDocument();
   const sidebar = new FakeProjectElement('div', { role: 'button', class: 'sidebar-item' }, 'SampleProject');
   const navigation = new FakeProjectElement('nav');
@@ -52,7 +52,7 @@ test('slug付きProject URLで同IDのprojectリンクをmain内に置いても�
     `/g/${PROJECT_DELTA_ID}-sample-project/c/chat-1`,
   );
   assert.equal(context?.projectId, PROJECT_DELTA_ID);
-  assert.equal(context?.projectName, 'SampleProject');
+  assert.equal(context?.projectName, undefined);
 });
 
 test('main内の同IDスキップリンクはsidebar Project名で裏付けられなければ採用しない', () => {
@@ -125,7 +125,7 @@ test('active conversationのタイトルをProject名として使わず同じID�
   assert.equal(context?.projectName, 'ExampleProject');
 });
 
-test('Project URLと同一会話を示すactive linkのProject IDが食い違えばfallbackする', () => {
+test('Project URLのIDを保持し、active linkが食い違う場合は名前を解決しない', () => {
   const document = new FakeProjectDocument();
   const navigation = new FakeProjectElement('nav');
   navigation.append(
@@ -134,10 +134,9 @@ test('Project URLと同一会話を示すactive linkのProject IDが食い違え
   );
   document.body.append(navigation);
 
-  assert.equal(
-    resolveProjectContext(document as unknown as Document, `/g/${PROJECT_ALPHA_ID}/c/chat-1`),
-    null,
-  );
+  const context = resolveProjectContext(document as unknown as Document, `/g/${PROJECT_ALPHA_ID}/c/chat-1`);
+  assert.equal(context?.projectId, PROJECT_ALPHA_ID);
+  assert.equal(context?.projectName, undefined);
 });
 
 test('sidebarにProject一覧があるだけでは通常chatの所属を推定しない', () => {
@@ -189,6 +188,20 @@ test('Project IDに対応する正式リンクがない時は会話タイトル�
     document as unknown as Document,
     `/g/${PROJECT_ALPHA_ID}/c/chat-1`,
   );
+  assert.equal(context?.projectId, PROJECT_ALPHA_ID);
+  assert.equal(context?.projectName, undefined);
+});
+
+test('同IDのmain projectリンクが空でfolder名とのID構造対応がなければ未解決にする', () => {
+  const document = new FakeProjectDocument();
+  document.body.append(
+    new FakeProjectElement('div', { role: 'button', class: 'sidebar-item group/folder-row' }, 'Memnexia'),
+    new FakeProjectElement('div', { role: 'button', class: 'sidebar-item group/folder-row' }, 'ChatPanelPlus'),
+    projectConversationLink(PROJECT_ALPHA_ID, 'chat-1', '会話タイトル', true),
+  );
+  document.main!.append(projectLink(PROJECT_ALPHA_ID, ''));
+
+  const context = resolveProjectContext(document as unknown as Document, `/g/${PROJECT_ALPHA_ID}/c/chat-1`);
   assert.equal(context?.projectId, PROJECT_ALPHA_ID);
   assert.equal(context?.projectName, undefined);
 });

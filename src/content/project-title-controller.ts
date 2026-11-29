@@ -1,15 +1,19 @@
 import { resolveProjectContext } from './project-context.ts';
 import {
   type ProjectNameSaveResult,
-  type ProjectNamesLoadResult,
+  type ProjectNamesState,
+  type ProjectNamesStateLoadResult,
 } from '../shared/project-names-repository.ts';
+import { projectIdFromPathname } from '../shared/project-route.ts';
 
 export const DEFAULT_PROJECT_PANEL_TITLE = 'ChatPanelPlus';
+export const UNKNOWN_PROJECT_PANEL_TITLE = '名称未記録';
 const ROUTE_POLL_MS = 250;
 const DOM_UPDATE_DEBOUNCE_MS = 120;
 
 export interface ProjectNamesRepositoryLike {
-  loadNames(): Promise<ProjectNamesLoadResult>;
+  loadState(): Promise<ProjectNamesStateLoadResult>;
+  registerProjectId(projectId: string): Promise<ProjectNameSaveResult>;
   saveName(projectId: string, projectName: string): Promise<ProjectNameSaveResult>;
 }
 
@@ -21,6 +25,8 @@ export interface ProjectTitleControllerOptions {
   readonly createMutationObserver?: (callback: () => void) => MutationObserver;
 }
 
+type NamesStateLoad = ProjectNamesState | null | { readonly stale: true };
+
 export class ProjectTitleController {
   private readonly options: ProjectTitleControllerOptions;
   private readonly observerFactory: (callback: () => void) => MutationObserver;
@@ -30,7 +36,12 @@ export class ProjectTitleController {
   private pathname: string;
   private projectId: string | null = null;
   private projectNameFromDom: string | null = null;
-  private cacheRequestedId: string | null = null;
+  private registeredId: string | null = null;
+  private namesStateId: string | null = null;
+  private namesState: ProjectNamesState | null = null;
+  private stateLoad: { id: string; generation: number; sequence: number; promise: Promise<ProjectNamesStateLoadResult> } | null = null;
+  private stateLoadSequence = 0;
+  private domNameSaveRequested: string | null = null;
   private generation = 0;
   private title = '';
   private started = false;
@@ -77,9 +88,15 @@ export class ProjectTitleController {
     this.observer = null;
   }
 
+  refreshNow(): void {
+    if (this.disposed) return;
+    this.namesStateId = null;
+    void this.refresh(true);
+  }
+
   private readonly onNavigation = (): void => {
     this.updatePath();
-    void this.refresh();
+    void this.refresh(true);
   };
 
   private readonly onPageHide = (event: PageTransitionEvent): void => {
@@ -107,59 +124,116 @@ export class ProjectTitleController {
     this.generation += 1;
     this.projectId = null;
     this.projectNameFromDom = null;
-    this.cacheRequestedId = null;
+    this.registeredId = null;
+    this.namesStateId = null;
+    this.namesState = null;
+    this.stateLoad = null;
+    this.stateLoadSequence += 1;
+    this.domNameSaveRequested = null;
     this.publish(DEFAULT_PROJECT_PANEL_TITLE);
   }
 
-  private async refresh(): Promise<void> {
+  private async refresh(forceStateReload = false): Promise<void> {
     if (this.disposed) return;
     const context = resolveProjectContext(this.options.document, this.pathname);
-    if (!context) {
+    const routeProjectId = projectIdFromPathname(this.pathname);
+    const projectId = context?.projectId ?? routeProjectId;
+    if (!projectId) {
       if (this.projectId !== null) this.generation += 1;
       this.projectId = null;
       this.projectNameFromDom = null;
-      this.cacheRequestedId = null;
       this.publish(DEFAULT_PROJECT_PANEL_TITLE);
       return;
     }
 
-    if (context.projectId !== this.projectId) {
+    if (projectId !== this.projectId) {
       this.generation += 1;
-      this.projectId = context.projectId;
+      this.projectId = projectId;
       this.projectNameFromDom = null;
-      this.cacheRequestedId = null;
-      this.publish(DEFAULT_PROJECT_PANEL_TITLE);
+      this.registeredId = null;
+      this.namesStateId = null;
+      this.namesState = null;
+      this.stateLoad = null;
+      this.stateLoadSequence += 1;
+      this.domNameSaveRequested = null;
+      this.publish(UNKNOWN_PROJECT_PANEL_TITLE);
     }
 
-    if (context.projectName) {
-      if (context.projectName !== this.projectNameFromDom) {
-        this.projectNameFromDom = context.projectName;
-        this.publish(context.projectName);
-        void this.persistDomName(context.projectId, context.projectName);
-      }
-      return;
-    }
-    if (this.projectNameFromDom || this.cacheRequestedId === context.projectId) return;
-
-    this.cacheRequestedId = context.projectId;
+    this.projectNameFromDom = context?.projectId === projectId ? context.projectName ?? null : null;
     const generation = this.generation;
-    const loaded: ProjectNamesLoadResult = await this.options.repository.loadNames();
+    if (this.registeredId !== projectId) {
+      this.registeredId = projectId;
+      try { await this.options.repository.registerProjectId(projectId); } catch { /* The URL still identifies this project. */ }
+    }
+
+    const loaded = await this.loadNamesState(projectId, generation, forceStateReload);
     if (this.disposed
       || generation !== this.generation
-      || this.projectId !== context.projectId
-      || this.projectNameFromDom !== null) return;
-    const cachedName = loaded.ok ? loaded.names[context.projectId] : undefined;
-    this.publish(cachedName || DEFAULT_PROJECT_PANEL_TITLE);
+      || this.projectId !== projectId) return;
+    if (loaded && 'stale' in loaded) return;
+
+    const manualName = loaded?.manualNames[projectId];
+    if (manualName) {
+      this.publish(manualName);
+      this.persistDetectedDomName(projectId, loaded, generation);
+      return;
+    }
+    if (this.projectNameFromDom) {
+      this.publish(this.projectNameFromDom);
+      this.persistDetectedDomName(projectId, loaded, generation);
+      return;
+    }
+    this.publish(loaded?.automaticNames[projectId] || UNKNOWN_PROJECT_PANEL_TITLE);
   }
 
-  private async persistDomName(projectId: string, projectName: string): Promise<void> {
-    const loaded = await this.options.repository.loadNames();
-    if (this.disposed
-      || this.projectId !== projectId
-      || this.projectNameFromDom !== projectName
-      || !loaded.ok
-      || loaded.names[projectId] === projectName) return;
-    await this.options.repository.saveName(projectId, projectName);
+  private async loadNamesState(projectId: string, generation: number, force: boolean): Promise<NamesStateLoad> {
+    if (!force && this.namesStateId === projectId) return this.namesState;
+    let request = this.stateLoad;
+    if (force || !request || request.id !== projectId || request.generation !== generation) {
+      const sequence = ++this.stateLoadSequence;
+      request = { id: projectId, generation, sequence, promise: this.options.repository.loadState() };
+      this.stateLoad = request;
+    }
+    let loaded: ProjectNamesStateLoadResult;
+    try { loaded = await request.promise; } catch { return null; }
+    if (this.disposed || generation !== this.generation || this.projectId !== projectId) return null;
+    if (this.stateLoad?.sequence !== request.sequence) return { stale: true };
+    this.namesStateId = projectId;
+    this.namesState = loaded.ok ? {
+      names: loaded.names,
+      automaticNames: loaded.automaticNames,
+      manualNames: loaded.manualNames,
+      projectIds: loaded.projectIds,
+    } : null;
+    return this.namesState;
+  }
+
+  private persistDetectedDomName(projectId: string, loaded: ProjectNamesState | null, generation: number): void {
+    if (!loaded || !this.projectNameFromDom || loaded.automaticNames[projectId] === this.projectNameFromDom
+      || this.domNameSaveRequested === this.projectNameFromDom) return;
+    this.domNameSaveRequested = this.projectNameFromDom;
+    void this.persistDomName(projectId, this.projectNameFromDom, generation);
+  }
+
+  private async persistDomName(projectId: string, projectName: string, generation: number): Promise<void> {
+    if (this.disposed || this.generation !== generation || this.projectId !== projectId
+      || this.projectNameFromDom !== projectName) return;
+    const result = await this.options.repository.saveName(projectId, projectName);
+    if (!result.ok) {
+      if (this.domNameSaveRequested === projectName) this.domNameSaveRequested = null;
+      return;
+    }
+    if (this.disposed || this.generation !== generation || this.projectId !== projectId) return;
+    if (this.namesStateId === projectId && this.namesState) {
+      this.namesState = {
+        ...this.namesState,
+        names: this.namesState.manualNames[projectId]
+          ? this.namesState.names
+          : { ...this.namesState.names, [projectId]: projectName },
+        automaticNames: { ...this.namesState.automaticNames, [projectId]: projectName },
+        projectIds: [...new Set([...this.namesState.projectIds, projectId])].sort(),
+      };
+    }
   }
 
   private publish(title: string): void {

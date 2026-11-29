@@ -1,0 +1,77 @@
+# Project Name Resolution and Overrides Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Resolve names only from ID-linked DOM evidence, persist unnamed project IDs, and support manual display-name overrides across the panel, Bridge filter, and Options.
+
+**Architecture:** Preserve the legacy automatic-name map. Add versioned project metadata containing known IDs and optional manual names, expose effective names and metadata through the existing repository, and reuse the existing project settings and saved-data manager.
+
+**Tech Stack:** TypeScript, React, Chrome `storage.local`, Node test runner, pnpm.
+
+**Spec:** `docs/superpowers/specs/2026-11-29-project-name-resolution-and-overrides-design.md`
+
+## Global Constraints
+
+- Keep project IDs canonical and folder-pattern values unchanged.
+- Preserve legacy `chatPanelPlus.projectNames` data and settings JSON compatibility.
+- Prefer manual names over live and cached automatic names; clearing restores auto or `名称未記録`.
+- No title-based or proximity-only project association.
+- Do not change Bridge ID filtering or conversation-specific state.
+- Keep each handwritten code, configuration, CSS, and test file at or below 500 physical lines and 32 KiB.
+- Use the existing checkout, one normal branch, no subagents, and no added worktree.
+
+## Review Focus
+
+- A different sidebar project has the same name as a candidate: the candidate must not be attributed by text alone.
+- A blank main project link has no readable name: the project ID still becomes known and the title says `名称未記録`.
+- A folder row is only accepted when its structural group contains an ID-bearing link for that same project.
+- Existing automatic names and folder patterns remain after manual save, change, or clear.
+- Storage changes from Options refresh the open panel and Bridge labels without a page reload.
+
+---
+
+### Task 1: Project name metadata repository
+
+**Files:** `src/shared/project-names-repository.ts`, `tests/project-names-repository.test.ts`, and a focused metadata fixture/test if needed.
+
+- [ ] Add failing tests for old-format compatibility, known-ID registration without a name, manual save/replace/clear, conflict handling, auto-name preservation, and manual-over-auto precedence.
+- [ ] Run the focused tests and confirm the expected failures.
+- [ ] Implement additive versioned metadata and effective-name reads while keeping the old name-map shape intact.
+- [ ] Run repository tests and verify manual clear reveals auto name or leaves the name unresolved.
+
+### Task 2: DOM resolution and panel title
+
+**Files:** `src/content/project-context.ts`, `src/content/project-title-controller.ts`, `src/content/ProjectPanelTitle.tsx`, `tests/project-context.test.ts`, `tests/project-title-controller.test.ts`, `tests/project-dom-fixture.ts`.
+
+- [ ] Add failing fixtures for the observed blank main link, the diagnostic-proven same-ID folder-row relationship, and the unrelated same-name false corroboration case.
+- [ ] Run those tests and confirm they fail for the current name-only corroboration/default-title behavior.
+- [ ] Resolve the row-to-ID relation from the returned DOM evidence; leave names unresolved if that relation cannot be shown.
+- [ ] Persist canonical URL IDs and implement effective-name precedence plus the `名称未記録` project title.
+- [ ] Add a storage-change refresh path for manual overrides; verify no stale async read can replace a newer manual name.
+- [ ] Run context and title-controller tests.
+
+### Task 3: Existing Options and Bridge labels
+
+**Files:** `options/src/ProjectFolderPatternsSettings.tsx`, `src/content/CodexBridgeProjectFolderFilter.tsx`, repository/UI tests.
+
+- [ ] Add failing tests for unnamed IDs in the settings list and Bridge candidates, manual-name labels, and manual clear fallback.
+- [ ] Extend the existing project selector section with manual-name save and clear controls; retain folder-pattern drafts and values.
+- [ ] Load known IDs and effective names in the Bridge list and Options selector, with all stored values still keyed by project ID.
+- [ ] Subscribe to the new metadata key and run UI-focused tests.
+
+### Task 4: Saved-data manager and compatibility
+
+**Files:** `options/src/saved-data-manager.ts`, `options/src/OptionsDataManager.tsx`, `tests/options-saved-data-manager.test.ts`, `tests/options-saved-data-deletion.test.ts`.
+
+- [ ] Add failing tests for metadata visibility and per-ID metadata deletion while preserving automatic names and patterns.
+- [ ] Add the metadata key to the existing allowlist and display it in the existing saved-data manager.
+- [ ] Run saved-data tests and legacy name-migration tests.
+
+### Task 5: Full verification and delivery
+
+**Files:** all task files.
+
+- [ ] Run `pnpm test`, `pnpm lint`, `pnpm typecheck`, and `pnpm build`; record exact outcomes.
+- [ ] Run `git diff --check` and inspect the complete diff and file-size limits.
+- [ ] Commit the implementation on the requested branch and push it to `origin`.
+- [ ] Leave `main` unmerged pending the user's real Chrome acceptance.

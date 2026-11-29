@@ -30,3 +30,11 @@ test('フォルダ設定storage変更を世代番号で反映し、filter操作�
   assert.match(filter, /onSelectThread/);
   assert.doesNotMatch(filter, /CODEX_BRIDGE_WATCH_START|CODEX_BRIDGE_WATCH_STOP|sendMessage/);
 });
+
+test('Bridge候補は登録済みIDと手動優先の有効名を使いメタデータ更新を再読込する', async () => {
+  const filter = await read('../src/content/CodexBridgeProjectFolderFilter.tsx');
+  assert.match(filter, /namesRepository\.current!\.loadState\(\)/);
+  assert.match(filter, /names\.projectIds/);
+  assert.match(filter, /PROJECT_NAME_METADATA_STORAGE_KEY/);
+  assert.match(filter, /formatProjectNameLabel\(id, namesState\.names\[id\]\)/);
+});

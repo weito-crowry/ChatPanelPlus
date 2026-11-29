@@ -6,8 +6,9 @@ import {
 } from '../src/content/project-title-controller.ts';
 import {
   PROJECT_NAMES_STORAGE_KEY,
+  PROJECT_NAME_METADATA_STORAGE_KEY,
   ProjectNamesRepository,
-  type ProjectNamesLoadResult,
+  type ProjectNamesStateLoadResult,
 } from '../src/shared/project-names-repository.ts';
 import {
   FakeProjectDocument,
@@ -55,9 +56,11 @@ function setup(
   window.location.pathname = pathname;
   const titles: string[] = [];
   const writes: Array<{ id: string; name: string }> = [];
+  const registered: string[] = [];
   let notifyMutation = () => {};
   const repository: ProjectNamesRepositoryLike = repositoryOverride ?? {
-    async loadNames() { return { ok: true as const, names: { ...names } }; },
+    async loadState() { return { ok: true as const, names: { ...names }, automaticNames: { ...names }, manualNames: {}, projectIds: Object.keys(names) }; },
+    async registerProjectId(id: string) { registered.push(id); return { ok: true as const }; },
     async saveName(id: string, name: string) {
       writes.push({ id, name });
       names[id] = name;
@@ -75,7 +78,7 @@ function setup(
     },
   });
   return {
-    document, window, controller, titles, writes,
+    document, window, controller, titles, writes, registered,
     mutate() { notifyMutation(); window.flushTimeouts(); },
   };
 }
@@ -115,7 +118,7 @@ test('同じProject IDのキャッシュ名を再利用しDOMで確認した改�
   h.controller.dispose();
 });
 
-test('main内のprojectリンクが同IDの古いcache名より優先される', async () => {
+test('main内projectリンクと別のsidebar名だけでは古い保存名を置き換えない', async () => {
   const h = setup(
     `/g/${PROJECT_DELTA_ID}-sample-project/c/chat-1`,
     { [PROJECT_DELTA_ID]: 'StaleCacheName' },
@@ -133,22 +136,23 @@ test('main内のprojectリンクが同IDの古いcache名より優先される',
   h.controller.start();
   await settle();
 
-  assert.equal(h.titles.at(-1), 'SampleProject');
-  assert.deepEqual(h.writes, [{ id: PROJECT_DELTA_ID, name: 'SampleProject' }]);
+  assert.equal(h.titles.at(-1), 'StaleCacheName');
+  assert.deepEqual(h.writes, []);
   h.controller.dispose();
 });
 
 test('遅れて返る古いcache名より現在DOMで確認したProject名を優先する', async () => {
-  let resolveInitialLoad!: (result: ProjectNamesLoadResult) => void;
-  const initialLoad = new Promise<ProjectNamesLoadResult>((resolve) => { resolveInitialLoad = resolve; });
+  let resolveInitialLoad!: (result: ProjectNamesStateLoadResult) => void;
+  const initialLoad = new Promise<ProjectNamesStateLoadResult>((resolve) => { resolveInitialLoad = resolve; });
   let loadCount = 0;
   const repository: ProjectNamesRepositoryLike = {
-    loadNames() {
+    loadState() {
       loadCount += 1;
       return loadCount === 1
         ? initialLoad
-        : Promise.resolve({ ok: true, names: { [PROJECT_ALPHA_ID]: '古いcache名' } });
+        : Promise.resolve({ ok: true, names: { [PROJECT_ALPHA_ID]: '古いcache名' }, automaticNames: { [PROJECT_ALPHA_ID]: '古いcache名' }, manualNames: {}, projectIds: [PROJECT_ALPHA_ID] });
     },
+    async registerProjectId() { return { ok: true as const }; },
     async saveName() { return { ok: true }; },
   };
   const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`, {}, repository);
@@ -158,9 +162,9 @@ test('遅れて返る古いcache名より現在DOMで確認したProject名を�
   addProjectNavigation(h.document, PROJECT_ALPHA_ID, '現在のDOM名');
   h.mutate();
   await settle();
-  assert.equal(h.titles.at(-1), '現在のDOM名');
+  assert.equal(h.titles.at(-1), '名称未記録');
 
-  resolveInitialLoad({ ok: true, names: { [PROJECT_ALPHA_ID]: '古いcache名' } });
+  resolveInitialLoad({ ok: true, names: { [PROJECT_ALPHA_ID]: '古いcache名' }, automaticNames: { [PROJECT_ALPHA_ID]: '古いcache名' }, manualNames: {}, projectIds: [PROJECT_ALPHA_ID] });
   await settle();
   assert.equal(h.titles.at(-1), '現在のDOM名');
   h.controller.dispose();
@@ -220,6 +224,93 @@ test('Project名の表示後に通常chatへ移動すると旧Project名を残�
   h.controller.dispose();
 });
 
+test('名前未解決のProjectは名称未記録を表示してURLのIDを保存する', async () => {
+  const data: Record<string, unknown> = {};
+  const storage = {
+    async get(keys: string[]) { return Object.fromEntries(keys.filter((key) => key in data).map((key) => [key, data[key]])); },
+    async set(items: Record<string, unknown>) { Object.assign(data, items); },
+  };
+  const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`, {}, new ProjectNamesRepository(storage));
+  h.controller.start();
+  await settle();
+
+  assert.equal(h.titles.at(-1), '名称未記録');
+  assert.deepEqual(data[PROJECT_NAME_METADATA_STORAGE_KEY], { version: 1, projects: { [PROJECT_ALPHA_ID]: {} } });
+  h.controller.dispose();
+});
+
+test('手動表示名はDOMで再検出した自動名より優先され自動名を上書きしない', async () => {
+  const repository: ProjectNamesRepositoryLike = {
+    async loadState() {
+      return { ok: true as const, names: { [PROJECT_ALPHA_ID]: '手動名' }, automaticNames: { [PROJECT_ALPHA_ID]: '自動名' }, manualNames: { [PROJECT_ALPHA_ID]: '手動名' }, projectIds: [PROJECT_ALPHA_ID] };
+    },
+    async registerProjectId() { return { ok: true as const }; },
+    async saveName() { return { ok: true as const }; },
+  };
+  const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`, {}, repository);
+  addProjectNavigation(h.document, PROJECT_ALPHA_ID, 'DOM自動名');
+  h.controller.start();
+  await settle();
+
+  assert.equal(h.titles.at(-1), '手動名');
+  assert.deepEqual(h.writes, []);
+  h.controller.dispose();
+});
+
+test('手動名表示中も再検出した自動名を保存し解除時にその自動名へ戻す', async () => {
+  const data: Record<string, unknown> = {};
+  const storage = {
+    async get(keys: string[]) { return Object.fromEntries(keys.filter((key) => key in data).map((key) => [key, data[key]])); },
+    async set(items: Record<string, unknown>) { Object.assign(data, items); },
+  };
+  const repository = new ProjectNamesRepository(storage);
+  assert.deepEqual(await repository.saveManualName(PROJECT_ALPHA_ID, null, '手動名'), { ok: true });
+  const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`, {}, repository);
+  addProjectNavigation(h.document, PROJECT_ALPHA_ID, '再取得自動名');
+  h.controller.start();
+  await settle();
+
+  assert.equal(h.titles.at(-1), '手動名');
+  assert.deepEqual(data[PROJECT_NAMES_STORAGE_KEY], { [PROJECT_ALPHA_ID]: '再取得自動名' });
+  assert.deepEqual(data[PROJECT_NAME_METADATA_STORAGE_KEY], { version: 1, projects: { [PROJECT_ALPHA_ID]: { manualName: '手動名' } } });
+  assert.deepEqual(await repository.clearManualName(PROJECT_ALPHA_ID, '手動名'), { ok: true });
+  const restored = await repository.loadState();
+  assert.equal(restored.ok && restored.names[PROJECT_ALPHA_ID], '再取得自動名');
+  h.controller.dispose();
+});
+
+test('遅れて返る自動名の読み込み結果で新しい手動名を上書きしない', async () => {
+  let resolveInitial!: (result: ProjectNamesStateLoadResult) => void;
+  const initial = new Promise<ProjectNamesStateLoadResult>((resolve) => { resolveInitial = resolve; });
+  let requests = 0;
+  const repository: ProjectNamesRepositoryLike = {
+    loadState() {
+      requests += 1;
+      return requests === 1 ? initial : Promise.resolve({
+        ok: true as const, names: { [PROJECT_ALPHA_ID]: '手動の新名称' },
+        automaticNames: { [PROJECT_ALPHA_ID]: '自動の旧名称' },
+        manualNames: { [PROJECT_ALPHA_ID]: '手動の新名称' }, projectIds: [PROJECT_ALPHA_ID],
+      });
+    },
+    async registerProjectId() { return { ok: true as const }; },
+    async saveName() { return { ok: true as const }; },
+  };
+  const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`, {}, repository);
+  h.controller.start();
+  await settle();
+  h.controller.refreshNow();
+  await settle();
+  assert.equal(h.titles.at(-1), '手動の新名称');
+
+  resolveInitial({
+    ok: true, names: { [PROJECT_ALPHA_ID]: '自動の旧名称' },
+    automaticNames: { [PROJECT_ALPHA_ID]: '自動の旧名称' }, manualNames: {}, projectIds: [PROJECT_ALPHA_ID],
+  });
+  await settle();
+  assert.equal(h.titles.at(-1), '手動の新名称');
+  h.controller.dispose();
+});
+
 test('URLにIDがない初期表示ではactive sidebar conversationからProjectを解決する', async () => {
   const h = setup('/c/chat-1');
   addProjectNavigation(h.document, PROJECT_ALPHA_ID, 'Alpha');
@@ -234,7 +325,7 @@ test('遅れて描画されたProject名をMutationObserver通知後に表示す
   const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`);
   h.controller.start();
   await settle();
-  assert.equal(h.titles.at(-1), 'ChatPanelPlus');
+  assert.equal(h.titles.at(-1), '名称未記録');
 
   addProjectNavigation(h.document, PROJECT_ALPHA_ID, '遅延Alpha');
   h.mutate();

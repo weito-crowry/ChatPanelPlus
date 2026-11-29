@@ -32,6 +32,19 @@ test('プロジェクトごとに複数パターンを追加・編集・削除�
   assert.match(component, /D:\\Projects/);
 });
 
+test('既存プロジェクト設定欄で手動表示名を保存・解除し未登録IDも一覧に含める', async () => {
+  const component = await read('../options/src/ProjectFolderPatternsSettings.tsx');
+  assert.match(component, /loadState\(\)/);
+  assert.match(component, /projectIds/);
+  assert.match(component, /manualNames/);
+  assert.match(component, /formatProjectNameLabel\(projectId, namesState\.names\[projectId\]\)/);
+  assert.match(component, /手動表示名/);
+  assert.match(component, /saveManualName\(/);
+  assert.match(component, /clearManualName\(/);
+  assert.match(component, /自動取得名/);
+  assert.match(component, /名称未記録/);
+});
+
 test('Optionsの既存JSON import/exportとカスタムボタン設定契約は残る', async () => {
   const [page, editor] = await Promise.all([
     read('../options/src/OptionsPage.tsx'),

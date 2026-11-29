@@ -1,5 +1,9 @@
 import { CONFIG_STORAGE_KEY, VIEW_STATE_STORAGE_KEY, validateStoredViewState } from '../../src/shared/settings-repository.ts';
-import { PROJECT_NAMES_STORAGE_KEY } from '../../src/shared/project-names-repository.ts';
+import {
+  normalizeProjectNameMetadata,
+  PROJECT_NAMES_STORAGE_KEY,
+  PROJECT_NAME_METADATA_STORAGE_KEY,
+} from '../../src/shared/project-names-repository.ts';
 import { PROJECT_FOLDER_PATTERNS_STORAGE_KEY, validateProjectFolderPatternsStore } from '../../src/shared/project-folder-patterns.ts';
 import { CONVERSATION_PANEL_STATE_STORAGE_KEY, validateConversationPanelState } from '../../src/shared/conversation-panel-state-repository.ts';
 import { STATISTICS_STORAGE_KEY, validateStatisticsStore } from '../../src/shared/conversation-statistics.ts';
@@ -14,7 +18,7 @@ import { normalizeCachedProjectId } from '../../src/shared/project-route.ts';
 import { isCodexBridgeTerminalEvent } from '../../src/shared/codexbridge-thread-monitor-protocol.ts';
 
 export const KNOWN_LOCAL_DATA_KEYS = [CONFIG_STORAGE_KEY, VIEW_STATE_STORAGE_KEY, PROJECT_NAMES_STORAGE_KEY,
-  PROJECT_FOLDER_PATTERNS_STORAGE_KEY, CONVERSATION_PANEL_STATE_STORAGE_KEY, STATISTICS_STORAGE_KEY,
+  PROJECT_NAME_METADATA_STORAGE_KEY, PROJECT_FOLDER_PATTERNS_STORAGE_KEY, CONVERSATION_PANEL_STATE_STORAGE_KEY, STATISTICS_STORAGE_KEY,
   CODEX_BRIDGE_THREAD_MONITOR_STORAGE_KEY, SOUND_ASSETS_STORAGE_KEY,
   ANSWER_COMPLETION_OUTPUT_DEVICE_STORAGE_KEY] as const;
 
@@ -61,6 +65,15 @@ function metadataFor(key: string, value: unknown): SavedDataCategory {
       undefined, /^g-p-[\da-f]{32}$/iu.test(id) && id === id.toLowerCase()
         && typeof name === 'string' && name === name.replace(/\s+/gu, ' ').trim() && canonicalCounts.get(id) === 1)),
       key, key, value, true, '不明', undefined, entries.length);
+  }
+  if (key === PROJECT_NAME_METADATA_STORAGE_KEY) {
+    const metadata = normalizeProjectNameMetadata(value);
+    if (!metadata) return corrupt(key);
+    const entries = Object.entries(metadata.projects);
+    return records(entries.slice(0, 500).map(([id, entry]) => row(id,
+      entry.manualName ?? '名称未記録', entry.manualName ? { manualName: entry.manualName } : undefined,
+      /^g-p-[\da-f]{32}$/iu.test(id) && id === id.toLowerCase())),
+    key, key, value, true, '不明', undefined, entries.length);
   }
   if (key === PROJECT_FOLDER_PATTERNS_STORAGE_KEY) {
     const normalized = validateProjectFolderPatternsStore(value);
