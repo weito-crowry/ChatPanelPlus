@@ -73,5 +73,5 @@
 
 - [x] Run `pnpm test` (934 tests passed; the script ran the complete four-target build), `pnpm build`, `pnpm lint`, and `pnpm typecheck`; `pnpm lint` includes the source-size check.
 - [x] Run `git diff --check` and inspect the complete diff and file-size limits.
-- [ ] Commit the implementation on the requested branch and push it to `origin`.
+- [x] Commit the implementation on `codex/project-name-resolution-20261129` (`368e27d`) and push it to `origin`.
 - [x] Leave `main` unmerged pending the user's real Chrome acceptance.
