@@ -34,44 +34,44 @@
 
 **Files:** `src/shared/project-names-repository.ts`, `tests/project-names-repository.test.ts`, and a focused metadata fixture/test if needed.
 
-- [ ] Add failing tests for old-format compatibility, known-ID registration without a name, manual save/replace/clear, conflict handling, auto-name preservation, and manual-over-auto precedence.
-- [ ] Run the focused tests and confirm the expected failures.
-- [ ] Implement additive versioned metadata and effective-name reads while keeping the old name-map shape intact.
-- [ ] Run repository tests and verify manual clear reveals auto name or leaves the name unresolved.
+- [x] Add failing tests for old-format compatibility, known-ID registration without a name, manual save/replace/clear, conflict handling, auto-name preservation, and manual-over-auto precedence.
+- [x] Run the focused tests and confirm the expected failures.
+- [x] Implement additive versioned metadata and effective-name reads while keeping the old name-map shape intact.
+- [x] Run repository tests and verify manual clear reveals auto name or leaves the name unresolved.
 
 ### Task 2: DOM resolution and panel title
 
 **Files:** `src/content/project-context.ts`, `src/content/project-title-controller.ts`, `src/content/ProjectPanelTitle.tsx`, `tests/project-context.test.ts`, `tests/project-title-controller.test.ts`, `tests/project-dom-fixture.ts`.
 
-- [ ] Add failing fixtures for the observed blank main link, the diagnostic-proven same-ID folder-row relationship, and the unrelated same-name false corroboration case.
-- [ ] Run those tests and confirm they fail for the current name-only corroboration/default-title behavior.
-- [ ] Resolve the row-to-ID relation from the returned DOM evidence; leave names unresolved if that relation cannot be shown.
-- [ ] Persist canonical URL IDs and implement effective-name precedence plus the `名称未記録` project title.
-- [ ] Add a storage-change refresh path for manual overrides; verify no stale async read can replace a newer manual name.
-- [ ] Run context and title-controller tests.
+- [x] Add failing fixtures for the observed blank main link, the diagnostic-proven same-ID folder-row relationship, and the unrelated same-name false corroboration case.
+- [x] Run those tests and confirm they fail for the current name-only corroboration/default-title behavior.
+- [x] Resolve the row-to-ID relation from the returned DOM evidence; leave names unresolved if that relation cannot be shown. The implementation requires the folder row's nearest `role=listitem` to contain a matching project conversation link, checks normalized project and current conversation IDs, and rejects multiple folder rows, mixed IDs, and multiple list-item candidates.
+- [x] Persist canonical URL IDs and implement effective-name precedence plus the `名称未記録` project title.
+- [x] Add a storage-change refresh path for manual overrides; verify no stale async read can replace a newer manual name.
+- [x] Run context and title-controller tests.
 
 ### Task 3: Existing Options and Bridge labels
 
 **Files:** `options/src/ProjectFolderPatternsSettings.tsx`, `src/content/CodexBridgeProjectFolderFilter.tsx`, repository/UI tests.
 
-- [ ] Add failing tests for unnamed IDs in the settings list and Bridge candidates, manual-name labels, and manual clear fallback.
-- [ ] Extend the existing project selector section with manual-name save and clear controls; retain folder-pattern drafts and values.
-- [ ] Load known IDs and effective names in the Bridge list and Options selector, with all stored values still keyed by project ID.
-- [ ] Subscribe to the new metadata key and run UI-focused tests.
+- [x] Add failing tests for unnamed IDs in the settings list and Bridge candidates, manual-name labels, and manual clear fallback.
+- [x] Extend the existing project selector section with manual-name save and clear controls; retain folder-pattern drafts and values.
+- [x] Load known IDs and effective names in the Bridge list and Options selector, with all stored values still keyed by project ID.
+- [x] Subscribe to the new metadata key and run UI-focused tests.
 
 ### Task 4: Saved-data manager and compatibility
 
 **Files:** `options/src/saved-data-manager.ts`, `options/src/OptionsDataManager.tsx`, `tests/options-saved-data-manager.test.ts`, `tests/options-saved-data-deletion.test.ts`.
 
-- [ ] Add failing tests for metadata visibility and per-ID metadata deletion while preserving automatic names and patterns.
-- [ ] Add the metadata key to the existing allowlist and display it in the existing saved-data manager.
-- [ ] Run saved-data tests and legacy name-migration tests.
+- [x] Add failing tests for metadata visibility and per-ID metadata deletion while preserving automatic names and patterns.
+- [x] Add the metadata key to the existing allowlist and display it in the existing saved-data manager.
+- [x] Run saved-data tests and legacy name-migration tests.
 
 ### Task 5: Full verification and delivery
 
 **Files:** all task files.
 
-- [ ] Run `pnpm test`, `pnpm lint`, `pnpm typecheck`, and `pnpm build`; record exact outcomes.
-- [ ] Run `git diff --check` and inspect the complete diff and file-size limits.
+- [x] Run `pnpm test` (934 tests passed; the script ran the complete four-target build), `pnpm build`, `pnpm lint`, and `pnpm typecheck`; `pnpm lint` includes the source-size check.
+- [x] Run `git diff --check` and inspect the complete diff and file-size limits.
 - [ ] Commit the implementation on the requested branch and push it to `origin`.
-- [ ] Leave `main` unmerged pending the user's real Chrome acceptance.
+- [x] Leave `main` unmerged pending the user's real Chrome acceptance.

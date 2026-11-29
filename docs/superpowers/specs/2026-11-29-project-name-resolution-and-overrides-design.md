@@ -7,7 +7,7 @@ Resolve ChatGPT project names from ID-linked sidebar evidence, preserve project 
 ## Goals
 
 - Use canonical project IDs as identity and never infer identity from a project name, URL slug, first candidate, or proximity alone.
-- Resolve a sidebar project name only when a visible project folder row is structurally associated with a link carrying the same project ID.
+- Resolve a sidebar project name from a visible project folder row only when its nearest `role=listitem` contains a visible project conversation link whose normalized project ID matches the current project ID. When the URL includes a conversation ID, that link must match it too. Require exactly one folder row and one unambiguous list item; reject mixed project IDs and duplicate candidates. Do not use ancestor depth, layout classes, URL slugs, text equality, or proximity as identity evidence.
 - Persist a canonical project ID when it is read from a supported project URL even if the name remains unknown.
 - Show `名称未記録` in the panel title for a recognized project with no effective name; keep `ChatPanelPlus` for routes with no project ID.
 - Support user-managed manual names that override automatic names consistently in the panel, Bridge candidate list, and Options project list.
@@ -17,7 +17,7 @@ Resolve ChatGPT project names from ID-linked sidebar evidence, preserve project 
 ## Non-goals
 
 - Change project-ID parsing, Bridge filtering by ID, folder-pattern matching, or conversation-scoped state.
-- Automate Chrome acceptance, create a browser profile, or infer a live DOM relationship that the diagnostic output does not prove.
+- Automate Chrome acceptance or create a browser profile.
 - Add a second project-name editor elsewhere in Options.
 
 ## Approaches
@@ -35,7 +35,7 @@ Resolve ChatGPT project names from ID-linked sidebar evidence, preserve project 
 - Manual save and clear operations target the project ID only. They do not edit IDs or folder patterns.
 - The current Options project section lists the union of known IDs, automatic-name IDs, and folder-pattern IDs. Its existing ID-valued selector remains the source of identity.
 - The saved-data manager recognizes the new metadata key and can inspect/remove its per-project metadata without modifying automatic names or folder patterns.
-- The structural sidebar matching rule will be selected from the user's read-only DOM diagnostic. If the output does not prove a same-ID folder-row relationship, name resolution remains unknown rather than accepting a global same-text match.
+- The read-only DOM diagnostic confirmed that the selected conversation is contained by the folder row's nearest `role=listitem`, while other project conversations are outside it. The resolver uses that semantic boundary and normalized conversation-link IDs. If it cannot identify one matching folder row under one list item, the name remains unknown rather than accepting a global same-text match.
 
 ## Verification
 

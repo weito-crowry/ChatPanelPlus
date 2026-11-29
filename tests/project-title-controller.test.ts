@@ -335,6 +335,25 @@ test('遅れて描画されたProject名をMutationObserver通知後に表示す
   h.controller.dispose();
 });
 
+test('同一listitem内のfolder-row名をパネル見出しと自動名称cacheへ反映する', async () => {
+  const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`);
+  const folderGroup = new FakeProjectElement('div', { class: 'flex flex-col gap-px' });
+  folderGroup.append(
+    new FakeProjectElement('div', { role: 'button', class: 'sidebar-item group/folder-row' }, 'Memnexia'),
+    projectConversationLink(PROJECT_ALPHA_ID, 'chat-1', '会話タイトル', true),
+  );
+  h.document.body.append(new FakeProjectElement('div', { role: 'listitem' }).append(
+    new FakeProjectElement('div').append(new FakeProjectElement('div').append(folderGroup)),
+  ));
+  h.document.main!.append(projectLink(PROJECT_ALPHA_ID, ''));
+  h.controller.start();
+  await settle();
+
+  assert.equal(h.titles.at(-1), 'Memnexia');
+  assert.deepEqual(h.writes, [{ id: PROJECT_ALPHA_ID, name: 'Memnexia' }]);
+  h.controller.dispose();
+});
+
 test('SPAの通常chat遷移とBFCache pageshowで既定見出しへ戻す', async () => {
   const h = setup(`/g/${PROJECT_ALPHA_ID}/c/chat-1`);
   addProjectNavigation(h.document, PROJECT_ALPHA_ID, 'Alpha');
