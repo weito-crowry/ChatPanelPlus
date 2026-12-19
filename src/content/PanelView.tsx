@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ConversationStatistics } from './ConversationStatistics';
 import { CodexWorkModeToggle } from './CodexWorkModeToggle';
 import { CodexBridgeList } from './CodexBridgeList';
@@ -9,6 +9,20 @@ import type { RunningThreadSummary } from './codexbridge-running-summary.ts';
 import type { CodexBridgeWatchSummary } from './codexbridge-watch-summary.ts';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import { projectIdFromPathname } from '../shared/project-route.ts';
+import type { PanelRefreshSnapshot } from './panel-refresh-coordinator.ts';
+
+function refreshStatusLabel(snapshot: PanelRefreshSnapshot, now: number): string {
+  const remaining = snapshot.nextRetryAt === null ? null : Math.max(0, Math.ceil((snapshot.nextRetryAt - now) / 1_000));
+  if (snapshot.status === 'refreshing') return 'パネル情報を更新しています。';
+  if (snapshot.status === 'waiting_retry') return `一部の情報を更新できません。自動再試行まで残り${remaining ?? 0}秒です。`;
+  if (snapshot.status === 'partial') return `一部の情報を更新できません。自動再試行まで残り${remaining ?? 0}秒です。`;
+  if (snapshot.status === 'failed' && snapshot.failures.includes('context-invalidated')) {
+    return '拡張機能の実行環境が無効です。拡張機能とChatGPTページを再読み込みしてください。';
+  }
+  if (snapshot.status === 'failed') return '一部の情報を更新できませんでした。手動で再試行できます。';
+  if (snapshot.status === 'success') return '表示情報を更新しました。';
+  return '表示情報を更新';
+}
 
 const MIN_ICON_SVG = <svg className="panel-minimize-icon" viewBox="0 0 24 24" aria-hidden="true">
   <path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -31,6 +45,9 @@ export function PanelView({
   muteRevision,
   getConversationMuteSnapshot,
   error,
+  refreshCoordinator,
+  refreshSnapshot,
+  onRefreshPanel,
   answerCompletionSoundEnabled,
   answerCompletionSoundId,
   answerCompletionSoundVolumePercent,
@@ -49,6 +66,13 @@ export function PanelView({
   onSubmitManualPaste,
   onCancelManualPaste,
 }: PanelControllerState) {
+  const [refreshClock, setRefreshClock] = useState(Date.now);
+  useEffect(() => {
+    if (refreshSnapshot.nextRetryAt === null) { setRefreshClock(Date.now()); return; }
+    const timer = window.setInterval(() => setRefreshClock(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [refreshSnapshot.nextRetryAt]);
+  const refreshLabel = refreshStatusLabel(refreshSnapshot, refreshClock);
   const [bridgeConnection, setBridgeConnection] = useState<BridgeConnection>({ state: 'loading', targetId: null, targetName: null });
   const [runningSummary, setRunningSummary] = useState<RunningThreadSummary>({ targetId: null, threads: null, status: 'loading' });
   const [bridgeSummary, setBridgeSummary] = useState<CodexBridgeWatchSummary | null>(null);
@@ -93,6 +117,11 @@ export function PanelView({
               onToggleConversationMute={onToggleConversationMute}
             />
           </div>
+          <button type="button" className="panel-refresh-toggle" aria-label="表示情報を更新" title={refreshLabel}
+            onClick={onRefreshPanel} disabled={refreshSnapshot.status === 'refreshing'}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.2 9a7 7 0 0 1 11.3-2.2L20 9M4 15l2.5 2.2A7 7 0 0 0 17.8 15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          <span className="panel-refresh-status" role="status" aria-live="polite">{refreshLabel === '表示情報を更新' ? '' : refreshLabel}</span>
           <button type="button" className="panel-options-toggle" aria-label="Optionsを開く" title="Optionsを開く" onClick={onOpenSettings}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm0-5v2m0 13v2m9-8h-2m-14 0H3m15.36-6.36-1.42 1.42M7.06 16.94l-1.42 1.42m12.72 0-1.42-1.42M7.06 7.06 5.64 5.64" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
           </button>
@@ -104,7 +133,8 @@ export function PanelView({
         </div>
         {currentViewState.minimized && <BridgeSummaryBar compact conversationId={routeConversationId}
           watchSummary={currentBridgeSummary} connection={bridgeConnection} runningSummary={runningSummary}
-          onAcknowledgeEvents={acknowledgeEvents ?? undefined} />}
+          onAcknowledgeEvents={acknowledgeEvents ?? undefined}
+          panelRefreshStatus={refreshLabel === '表示情報を更新' ? null : refreshLabel} />}
       </header>
       <div className="panel-content" hidden={currentViewState.minimized}>
         <div className="utility-row" aria-label="常時表示操作">
@@ -168,6 +198,7 @@ export function PanelView({
         <div id="panel-bridge-details" className="panel-bridge-details" hidden={!bridgeExpanded}>
           <CodexBridgeList
             foregroundEnabled={!currentViewState.minimized} conversationId={conversationId}
+            refreshCoordinator={refreshCoordinator}
             currentProjectId={projectIdFromPathname(window.location.pathname)}
             bridgeWatchSelection={bridgeWatchSelection} bridgeEventSelection={bridgeEventSelection}
             onSelectBridgeWatch={onSelectBridgeWatch} onSelectBridgeEvent={onSelectBridgeEvent}

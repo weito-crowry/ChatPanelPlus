@@ -11,9 +11,7 @@ import {
 import { CodexBridgeRequestTracker, mergeCodexBridgeThreads, type CodexBridgeThreadListMode } from './codexbridge-request-tracker.ts';
 import { sortCodexBridgeThreadsByActivity } from './codexbridge-thread-order.ts';
 import { CodexBridgeWatchPanel } from './CodexBridgeWatchPanel.tsx';
-import { CodexBridgeSelectedThreadDetails } from './CodexBridgeSelectedThreadDetails.tsx';
-import { CodexBridgeThreadModePicker } from './CodexBridgeThreadModePicker.tsx';
-import { CodexBridgeProjectFolderFilter } from './CodexBridgeProjectFolderFilter.tsx';
+import { CodexBridgeThreadListPanel, type CodexBridgeConnectionState } from './CodexBridgeThreadListPanel.tsx';
 import { reconcileCodexBridgeThreadSelection } from './codexbridge-thread-selection.ts';
 import { codexBridgeReadErrorLabel } from './codexbridge-read-error-label.ts';
 import type { ConversationPanelWatchSelection } from '../shared/conversation-panel-state-repository.ts';
@@ -26,8 +24,10 @@ import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import { CodexBridgeTerminalRefreshCoordinator, type CodexBridgeTerminalEventSignal } from './codexbridge-terminal-refresh.ts';
 import type { CodexBridgeWatchAdditionBatch } from './codexbridge-watch-addition-observer.ts';
 import { isCodexBridgeWatchRefreshContextCurrent, type CodexBridgeWatchRefreshContext } from './codexbridge-watch-refresh-context.ts';
+import type { PanelRefreshCoordinator, PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
+import { panelReadFailure, panelReadFailureFromException } from './panel-refresh-outcome.ts';
 
-type ConnectionState = 'loading' | 'connected' | 'error';
+type ConnectionState = CodexBridgeConnectionState;
 
 export function CodexBridgeList({
   foregroundEnabled = true,
@@ -41,6 +41,7 @@ export function CodexBridgeList({
   onSelectBridgeEvent = () => {},
   onConnectionChange,
   currentProjectId = null,
+  refreshCoordinator,
 }: Readonly<{
   foregroundEnabled?: boolean;
   conversationId?: string | null;
@@ -50,10 +51,11 @@ export function CodexBridgeList({
   onSelectBridgeEvent?: (eventId: string | null) => void;
   onConnectionChange?: (connection: Readonly<{ state: ConnectionState; targetId: string | null; targetName: string | null }>) => void;
   currentProjectId?: string | null;
+  refreshCoordinator: PanelRefreshCoordinator;
   onSummaryChange?: (summary: CodexBridgeWatchSummary | null) => void;
   onAcknowledgeEvents?: (handler: (() => void) | null) => void;
   onRunningSummaryChange?: (summary: RunningThreadSummary) => void;
-}> = {}) {
+}>) {
   const [connection, setConnection] = useState<ConnectionState>('loading');
   const [connectionMessage, setConnectionMessage] = useState('対象マシンを確認しています。');
   const [targets, setTargets] = useState<readonly CodexBridgeTarget[]>([]);
@@ -79,6 +81,7 @@ export function CodexBridgeList({
   const runningSummaryRef = useRef<RunningThreadSummary>({ targetId: null, threads: null, status: 'loading' });
   const runningObservedAt = useRef<string | null>(null);
   const terminalRefresh = useRef(new CodexBridgeTerminalRefreshCoordinator());
+  const skipAutomaticRead = useRef(false);
   const requestTracker = useRef<CodexBridgeRequestTracker | null>(null);
   const routeIdentity = useRef({ conversationId, generation: 0 });
   const watchSnapshot = useRef<Readonly<{ ownerConversationId: string; connectionId: string | null;
@@ -91,10 +94,7 @@ export function CodexBridgeList({
     runningSummaryGeneration.current += 1;
   }
 
-  function updateSelected(thread: CodexBridgeThread | null) {
-    selectedRef.current = thread;
-    setSelected(thread);
-  }
+  function updateSelected(thread: CodexBridgeThread | null) { selectedRef.current = thread; setSelected(thread); }
 
   function reportRunningSummary(summary: RunningThreadSummary) {
     const targetChanged = runningSummaryRef.current.targetId !== summary.targetId;
@@ -104,9 +104,7 @@ export function CodexBridgeList({
     onRunningSummaryChange?.(summary);
   }
 
-  function retainStaleRunningSummary(requestedTargetId: string) {
-    reportRunningSummary(staleRunningThreadSummary(requestedTargetId, runningSummaryRef.current, runningObservedAt.current));
-  }
+  function retainStaleRunningSummary(requestedTargetId: string) { reportRunningSummary(staleRunningThreadSummary(requestedTargetId, runningSummaryRef.current, runningObservedAt.current)); }
 
   function updateConnection(next: ConnectionState) { terminalContext.current.connection = next; setConnection(next); }
   function updateThreadsBusy(busy: boolean) { terminalContext.current.threadsBusy = busy; setThreadsBusy(busy); }
@@ -132,8 +130,7 @@ export function CodexBridgeList({
   }
 
   function invalidateRunningSummary(status: RunningThreadSummary['status'], targetId = targetIdRef.current || null) {
-    runningSummaryGeneration.current += 1;
-    reportRunningSummary({ targetId, threads: null, status });
+    runningSummaryGeneration.current += 1; reportRunningSummary({ targetId, threads: null, status });
   }
 
   function invalidateThreadData() {
@@ -149,20 +146,24 @@ export function CodexBridgeList({
     invalidateRunningSummary('error');
   }
 
-  async function refreshTargets() {
+  async function refreshTargets(manual = false, isCurrent: () => boolean = () => true): Promise<PanelRefreshReadResult> {
     const generation = ++targetListGeneration.current;
+    if (manual) skipAutomaticRead.current = true;
     terminalRefresh.current.clearPending(); updateConnection('loading');
     setConnectionMessage('対象マシンを確認しています。');
     try {
       const response: unknown = await chrome.runtime.sendMessage({ type: CODEX_BRIDGE_MCP_GET_TARGETS });
-      if (generation !== targetListGeneration.current) return;
+      if (generation !== targetListGeneration.current || !isCurrent()) return { skipped: true };
       if (!isReadResponse<readonly CodexBridgeTarget[]>(response) || !response.ok || !Array.isArray(response.data)) {
+        skipAutomaticRead.current = false;
         updateConnection('error');
         setConnectionMessage(isReadResponse(response) && !response.ok
           ? codexBridgeReadErrorLabel(response.reason)
           : 'Bridgeから不正な応答が返りました。');
         invalidateThreadData();
-        return;
+        return isReadResponse(response) && !response.ok
+          ? panelReadFailure(response.reason)
+          : panelReadFailure('invalid-response');
       }
       const availableTargets = response.data;
       const activeTargetId = targetIdRef.current;
@@ -184,14 +185,39 @@ export function CodexBridgeList({
         setStatusBusy(false);
         setStatusError('');
       }
-    } catch {
+      if (!manual) return { ok: true };
+      if (!nextTargetId) return { ok: true };
+      const threadResult = await loadThreads(false, false, undefined,
+        { refresh: 'force', priority: 'manual' }, isCurrent);
+      if (!isCurrent()) return { skipped: true };
+      if ('skipped' in threadResult) return threadResult;
+      if (!threadResult.ok) return threadResult;
+      if (terminalContext.current.mode === 'normal') {
+        const summaryResult = await loadRunningSummary(nextTargetId, undefined, 'manual', true, isCurrent);
+        if (!isCurrent()) return { skipped: true };
+        if ('skipped' in summaryResult) return summaryResult;
+        if (!summaryResult.ok) return summaryResult;
+      }
+      return { ok: true };
+    } catch (error) {
+      skipAutomaticRead.current = false;
       if (generation === targetListGeneration.current) {
         updateConnection('error');
         setConnectionMessage('Bridgeへ接続できません。');
         invalidateThreadData();
       }
+      const failure = panelReadFailureFromException(error);
+      return 'skipped' in failure || failure.ok
+        ? panelReadFailure('runtime-unavailable')
+        : failure;
     }
   }
+
+  useEffect(() => refreshCoordinator.register('bridge', async (context) => {
+    if (!context.isCurrent() || context.routeIdentity !== conversationId) return { skipped: true };
+    const result = await refreshTargets(true, context.isCurrent);
+    return context.isCurrent() ? result : { skipped: true };
+  }), [refreshCoordinator, conversationId]);
 
   useEffect(() => {
     void refreshTargets();
@@ -203,16 +229,17 @@ export function CodexBridgeList({
   }, [connection, onConnectionChange, targetId, targets]);
 
   async function loadThreads(loadMore: boolean, resetWatchFeedback = true, refreshContext?: CodexBridgeWatchRefreshContext,
-    runningRefresh?: Readonly<{ refresh: 'auto' | 'force'; priority: 'foreground' | 'background' | 'manual' }>) {
+    runningRefresh?: Readonly<{ refresh: 'auto' | 'force'; priority: 'foreground' | 'background' | 'manual' }>,
+    refreshGuard: () => boolean = () => true): Promise<PanelRefreshReadResult> {
     const requestedTargetId = targetIdRef.current;
     if (!requestedTargetId || (terminalContext.current.threadsBusy && runningRefresh?.priority !== 'manual')
       || (refreshContext && !isWatchRefreshContextCurrent(refreshContext))
-      || (loadMore && (terminalContext.current.mode !== 'normal' || !nextCursor))) return;
+      || (loadMore && (terminalContext.current.mode !== 'normal' || !nextCursor)) || !refreshGuard()) return { skipped: true };
     if (resetWatchFeedback) setWatchFeedbackResetToken((current) => current + 1);
     const requestedCursor = loadMore ? nextCursor
       : runningRefresh?.priority === 'manual' && terminalContext.current.mode === 'normal' ? currentCursor.current : null;
     const request = requestTracker.current!.beginThreads(requestedTargetId, requestedCursor);
-    if (!requestTracker.current!.isCurrentThreads(request)) return;
+    if (!requestTracker.current!.isCurrentThreads(request)) return { skipped: true };
     const preserveList = !loadMore && runningRefresh !== undefined;
     if (terminalContext.current.mode === 'running' && !preserveList && !loadMore) {
       invalidateRunningSummary('loading', requestedTargetId);
@@ -236,7 +263,8 @@ export function CodexBridgeList({
           ...(terminalContext.current.mode === 'running' ? { refresh: runningRefresh.refresh } : {}) } : {}),
         ...(requestedCursor ? { cursor: requestedCursor } : {}),
       });
-      if (!requestTracker.current!.isCurrentThreads(request) || (refreshContext && !isWatchRefreshContextCurrent(refreshContext))) return;
+      if (!requestTracker.current!.isCurrentThreads(request) || (refreshContext && !isWatchRefreshContextCurrent(refreshContext))
+        || !refreshGuard()) return { skipped: true };
       if (!isReadResponse<CodexBridgeThreadPage>(response) || !response.ok
         || !isRecord(response.data) || !Array.isArray(response.data.threads)
         || !(response.data.nextCursor === null || typeof response.data.nextCursor === 'string')) {
@@ -249,9 +277,10 @@ export function CodexBridgeList({
           else reportRunningSummary({ targetId: requestedTargetId, threads: null,
             status: reason === 'running-only-unsupported' ? 'unsupported' : 'error' });
         }
-        return;
+        return isReadResponse(response) && !response.ok
+          ? panelReadFailure(response.reason) : panelReadFailure('invalid-response');
       }
-      if (!requestTracker.current!.setNextCursor(request, response.data.nextCursor)) return;
+      if (!requestTracker.current!.setNextCursor(request, response.data.nextCursor)) return { skipped: true };
       const updated = loadMore ? mergeCodexBridgeThreads(threads, response.data.threads) : [...response.data.threads];
       setThreads(updated);
       setNextCursor(response.data.nextCursor); currentCursor.current = requestedCursor;
@@ -266,14 +295,17 @@ export function CodexBridgeList({
       }
       const selectionUpdate = reconcileCodexBridgeThreadSelection(selectedRef.current, updated, loadMore);
       if (selectionUpdate) { updateSelected(selectionUpdate.thread); setSelectedMissing(selectionUpdate.missing); }
-    } catch {
-      if (requestTracker.current!.isCurrentThreads(request) && (!refreshContext || isWatchRefreshContextCurrent(refreshContext))) {
+      return { ok: true };
+    } catch (error) {
+      if (requestTracker.current!.isCurrentThreads(request) && (!refreshContext || isWatchRefreshContextCurrent(refreshContext))
+        && refreshGuard()) {
         setThreadsError('Bridgeへ接続できません。');
         if (request.mode === 'running' && !loadMore) {
           if (runningRefresh) retainStaleRunningSummary(requestedTargetId);
           else reportRunningSummary({ targetId: requestedTargetId, threads: null, status: 'error' });
         }
       }
+      return refreshGuard() ? panelReadFailureFromException(error) : { skipped: true };
     } finally {
       if (requestTracker.current!.isLatestThreads(request)) {
         updateThreadsBusy(false);
@@ -289,18 +321,24 @@ export function CodexBridgeList({
   }
 
   async function loadRunningSummary(requestedTargetId: string, refreshContext?: CodexBridgeWatchRefreshContext,
-    priority: 'foreground' | 'background' | 'manual' = 'foreground', force = false) {
-    if (refreshContext && !isWatchRefreshContextCurrent(refreshContext)) return;
+    priority: 'foreground' | 'background' | 'manual' = 'foreground', force = false,
+    refreshGuard: () => boolean = () => true): Promise<PanelRefreshReadResult> {
+    if ((refreshContext && !isWatchRefreshContextCurrent(refreshContext)) || !refreshGuard()) return { skipped: true };
     const generation = ++runningSummaryGeneration.current;
     if (!runningSummaryRef.current.threads || runningSummaryRef.current.targetId !== requestedTargetId) {
       reportRunningSummary({ targetId: requestedTargetId, threads: null, status: 'loading' });
     }
     const result = await fetchRunningThreadSummary(requestedTargetId, priority, force,
       (message) => chrome.runtime.sendMessage(message), () => generation === runningSummaryGeneration.current
-        && targetIdRef.current === requestedTargetId && (!refreshContext || isWatchRefreshContextCurrent(refreshContext)));
-    if (!result) return;
+      && targetIdRef.current === requestedTargetId && (!refreshContext || isWatchRefreshContextCurrent(refreshContext)) && refreshGuard());
+    if (!result) return { skipped: true };
     if (!result.threads && runningSummaryRef.current.threads && result.status !== 'unsupported') retainStaleRunningSummary(requestedTargetId);
     else reportRunningSummary(result);
+    if (result.status === 'unsupported') return { ok: false, retryable: false, reason: 'running-only-unsupported' };
+    if (result.status === 'error' || result.status === 'stale' || result.status === 'unknown') {
+      return panelReadFailure(result.failureReason ?? `running-${result.status}`);
+    }
+    return { ok: true };
   }
 
   function handleTerminalEvents(events: readonly CodexBridgeTerminalEventSignal[]) {
@@ -355,6 +393,7 @@ export function CodexBridgeList({
 
   useEffect(() => {
     if (connection !== 'connected' || !targetId) return;
+    if (skipAutomaticRead.current) { skipAutomaticRead.current = false; return; }
     void loadThreads(false);
     if (listMode === 'normal') void loadRunningSummary(targetId);
   }, [connection, targetId, listMode, conversationId]);
@@ -403,80 +442,40 @@ export function CodexBridgeList({
 
   return (
     <section className="codex-bridge phase6-bridge-columns" aria-label="CodexBridge詳細">
-      <section className="phase6-card phase6-card-a" aria-label="スレッド一覧">
-      <div className="codex-bridge-heading">
-        <h2>A スレッド一覧</h2>
-        <button type="button" className="codex-bridge-button" onClick={() => { void refreshTargets(); }} disabled={connection === 'loading'}>
-          {connection === 'loading' ? '確認中…' : '接続更新'}
-        </button>
-      </div>
-      <p className={`codex-bridge-connection is-${connection}`} role="status">接続状態: {connectionMessage}</p>
-      {targets.length > 0 && (
-        <label className="codex-bridge-target">
-          対象マシン
-          <select value={targetId} onChange={(event) => {
-            const value = event.currentTarget.value;
-            targetIdRef.current = value;
-            requestTracker.current?.selectTarget(value); terminalRefresh.current.clearPending();
-            invalidateRunningSummary('loading', value || null);
-            setTargetId(value);
-            resetThreadList();
-            updateSelected(null);
-            setSelectedMissing(false);
-            setStatus(null);
-            setStatusBusy(false);
-            setStatusError('');
-          }}>
-            {targets.map((target) => (
-              <option key={target.id} value={target.id}>
-                {target.name} · {target.available === true ? '利用可能' : target.available === false ? '利用不可' : '利用状態不明'}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {connection === 'connected' && targets.length === 0 && <p className="codex-bridge-empty">対象マシンがありません。</p>}
-      {targetId && (
-        <>
-          <div className="codex-bridge-actions">
-            <button type="button" className="codex-bridge-button" onClick={() => {
-              void loadThreads(false, true, undefined, { refresh: 'force', priority: 'manual' });
-              if (listMode === 'normal') void loadRunningSummary(targetIdRef.current, undefined, 'manual', true);
-                }} disabled={threadsBusy && listMode === 'normal'}>
-              {threadsBusy ? '読込中…' : 'thread一覧を更新'}
-            </button>
-            {listMode === 'normal' && nextCursor && (
-              <button type="button" className="codex-bridge-button" onClick={() => { void loadThreads(true); }} disabled={threadsBusy}>
-                次ページ
-              </button>
-            )}
-          </div>
-          <CodexBridgeThreadModePicker mode={listMode} onChange={changeListMode} />
-          {threadsError && <p className="codex-bridge-error" role="alert">{threadsError}</p>}
-          {!threadsLoaded && <p className="codex-bridge-empty">thread一覧は未読込です。</p>}
-          {threadsLoaded && threads.length === 0 && <p className="codex-bridge-empty">
-            {listMode === 'running' ? 'Bridgeが返した実行中threadはありません。' : 'この通常一覧ページにthreadはありません。'}
-          </p>}
-          {targetId && (
-            <CodexBridgeProjectFolderFilter threads={threadsLoaded ? displayedThreads : []} selected={selected} currentProjectId={currentProjectId}
-              onSelectThread={(thread) => {
-                requestTracker.current?.selectThread(thread.targetId, thread.id);
-                updateSelected(thread);
-                setSelectedMissing(false);
-                setStatus(null);
-                setStatusBusy(false);
-                setStatusError('');
-              }} />
-          )}
-          {selected && (
-            <CodexBridgeSelectedThreadDetails selected={selected} targetName={selectedTarget?.name ?? null}
-              row={selectedListRow} status={selectedStatus} missing={selectedMissing} listError={threadsError}
-              connectionError={connection === 'error'} listBusy={threadsBusy} listLoaded={threadsLoaded}
-              statusBusy={statusBusy} statusError={statusError} onCheckStatus={() => { void checkSelectedStatus(); }} />
-          )}
-        </>
-      )}
-      </section>
+      <CodexBridgeThreadListPanel
+        model={{ connection, connectionMessage, targets, targetId, threads: displayedThreads, nextCursor, threadsLoaded,
+          threadsBusy, threadsError, listMode, selected, selectedMissing, selectedStatus, selectedTargetName: selectedTarget?.name ?? null,
+          selectedListRow, statusBusy, statusError }}
+        currentProjectId={currentProjectId}
+        onRefreshTargets={() => { void refreshTargets(); }}
+        onTargetChange={(value) => {
+          targetIdRef.current = value;
+          requestTracker.current?.selectTarget(value); terminalRefresh.current.clearPending();
+          invalidateRunningSummary('loading', value || null);
+          setTargetId(value);
+          resetThreadList();
+          updateSelected(null);
+          setSelectedMissing(false);
+          setStatus(null);
+          setStatusBusy(false);
+          setStatusError('');
+        }}
+        onRefreshThreads={() => {
+          void loadThreads(false, true, undefined, { refresh: 'force', priority: 'manual' });
+          if (listMode === 'normal') void loadRunningSummary(targetIdRef.current, undefined, 'manual', true);
+        }}
+        onLoadMore={() => { void loadThreads(true); }}
+        onChangeMode={changeListMode}
+        onSelectThread={(thread) => {
+          requestTracker.current?.selectThread(thread.targetId, thread.id);
+          updateSelected(thread);
+          setSelectedMissing(false);
+          setStatus(null);
+          setStatusBusy(false);
+          setStatusError('');
+        }}
+        onCheckStatus={() => { void checkSelectedStatus(); }}
+      />
       <CodexBridgeWatchPanel
         selected={selected ? { targetId: selected.targetId, threadId: selected.id } : null}
         target={targets.find((target) => target.id === targetId) ?? null}
@@ -493,6 +492,7 @@ export function CodexBridgeList({
         onAcknowledgeEvents={onAcknowledgeEvents}
         onTerminalEvents={handleTerminalEvents}
         onWatchAdditions={handleWatchAdditions}
+        refreshCoordinator={refreshCoordinator}
       />
     </section>
   );

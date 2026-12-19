@@ -142,8 +142,15 @@ test('foreground and storage requests wait for the deadline and coalesce into a 
   assert.equal(coordinator.takePendingStorageRefresh(), false);
 });
 
-test('sender and known authentication or configuration failures are terminal until a manual retry', () => {
-  for (const reason of ['sender-unverified', 'permission-required', 'authentication-required', 'forbidden', 'settings-unavailable'] as const) {
+test('sender mismatch retries while malformed, authentication, and configuration failures are terminal', () => {
+  const sender = new WatchListRequestCoordinator(() => 0);
+  const senderToken = sender.begin('conversation-A', 'initial');
+  assert.ok(senderToken);
+  sender.finish(senderToken, false, 'sender-unverified');
+  assert.equal(sender.getRetrySnapshot().status, 'waiting_retry');
+  assert.equal(sender.getRetrySnapshot().nextRetryAt, 5_000);
+  assert.ok(sender.begin('conversation-A', 'manual'));
+  for (const reason of ['invalid-request', 'permission-required', 'authentication-required', 'forbidden', 'settings-unavailable'] as const) {
     const coordinator = new WatchListRequestCoordinator();
     const token = coordinator.begin('conversation-A', 'initial');
     assert.ok(token);
@@ -230,6 +237,8 @@ test('timeout後に再試行が成功すれば正常応答へ戻り、真正な�
 
 test('sender拒否・保存失敗・不正応答は成功した空一覧と区別する', () => {
   assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'invalid-request' }),
+    { ok: false, reason: 'invalid-request' });
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'sender-unverified' }),
     { ok: false, reason: 'sender-unverified' });
   assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'storage-error' }),
     { ok: false, reason: 'storage-error' });

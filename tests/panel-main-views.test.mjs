@@ -44,7 +44,7 @@ test('Bridge詳細は会話stateで開閉し、ARIA・owner filter・route race�
   assert.match(summary, /onClick=\{onToggle\}/);
   assert.equal([...view.matchAll(/<CodexBridgeList\b/g)].length, 1);
   assert.match(view, /<CodexBridgeList[\s\S]*?foregroundEnabled=\{!currentViewState\.minimized\}[\s\S]*?conversationId=\{conversationId\}[\s\S]*?bridgeWatchSelection=\{bridgeWatchSelection\}[\s\S]*?bridgeEventSelection=\{bridgeEventSelection\}[\s\S]*?onSelectBridgeWatch=\{onSelectBridgeWatch\}[\s\S]*?onSelectBridgeEvent=\{onSelectBridgeEvent\}[\s\S]*?onSummaryChange=\{updateBridgeSummary\}[\s\S]*?onAcknowledgeEvents=\{updateAcknowledgeHandler\}[\s\S]*?onConnectionChange=\{updateBridgeConnection\}[\s\S]*?onRunningSummaryChange=\{updateRunningSummary\}[\s\S]*?\/>/);
-  assert.match(controller, /useConversationPanelState\(model\.tabs\)/);
+  assert.match(controller, /useConversationPanelState\(model\.tabs, refreshCoordinator\)/);
   assert.match(controller, /bridgeExpanded: conversationPanel\.bridgeExpanded/);
   assert.doesNotMatch(controller, /loadViewState\(|saveViewState\(/);
   assert.match(stateHook, /conversationIdFromPath\(window\.location\.pathname\) !== id/);
@@ -52,23 +52,27 @@ test('Bridge詳細は会話stateで開閉し、ARIA・owner filter・route race�
 });
 
 test('Bridge詳細の順序はthread一覧、監視登録、終了通知を保つ', async () => {
-  const [list, filter, watch, watchList, notifications] = await Promise.all([
+  const [list, threadListPanel, filter, watch, watchBody, watchList, notifications] = await Promise.all([
     read('../src/content/CodexBridgeList.tsx'),
+    read('../src/content/CodexBridgeThreadListPanel.tsx'),
     read('../src/content/CodexBridgeProjectFolderFilter.tsx'),
     read('../src/content/CodexBridgeWatchPanel.tsx'),
+    read('../src/content/CodexBridgeWatchPanelBody.tsx'),
     read('../src/content/CodexBridgeWatchList.tsx'),
     read('../src/content/CodexBridgeNotificationCard.tsx'),
   ]);
   const threadListIndex = filter.indexOf('className="codex-bridge-thread-list"');
-  const filterIndex = list.indexOf('<CodexBridgeProjectFolderFilter');
+  const filterIndex = threadListPanel.indexOf('<CodexBridgeProjectFolderFilter');
+  const listPanelIndex = list.indexOf('<CodexBridgeThreadListPanel');
   const watchPanelIndex = list.indexOf('<CodexBridgeWatchPanel');
   const watchListIndex = watchList.indexOf('className="codex-bridge-watch-list"');
-  assert.ok(filterIndex >= 0 && filterIndex < watchPanelIndex);
+  assert.ok(filterIndex >= 0);
+  assert.ok(listPanelIndex >= 0 && listPanelIndex < watchPanelIndex);
   assert.ok(threadListIndex >= 0);
   assert.ok(watchListIndex >= 0);
   assert.ok(notifications.indexOf('className="codex-bridge-event-list"') >= 0);
-  assert.match(watch, /選択threadの監視を開始/);
-  assert.match(watch, /選択threadの監視を解除/);
+  assert.match(watchBody, /選択threadの監視を開始/);
+  assert.match(watchBody, /選択threadの監視を解除/);
   assert.match(notifications, /監視終了イベント一覧/);
   assert.match(notifications, /未確認の終了通知を確認/);
   assert.match(watch, /event\.ownerConversationId !== currentConversationId/);

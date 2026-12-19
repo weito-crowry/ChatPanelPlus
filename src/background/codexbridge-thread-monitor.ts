@@ -281,7 +281,7 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
       || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS
       ? message.conversationId : undefined;
     const identity = trustedConversation(sender, options.extensionId, requestedConversationId);
-    if (!identity) return null;
+    if (!identity) return { ok: false, reason: 'sender-unverified' };
     try {
       if (message.type === CODEX_BRIDGE_AUTO_WATCH_GET) {
         if (!options.autoRegistration) return { ok: false, reason: 'storage-error' };

@@ -10,6 +10,8 @@ import {
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import { createInitialPanelViewState, reconcilePanelViewState, selectPanelTab, togglePanelMinimized, type PanelViewState } from './panel-view.ts';
 import { createCodexWorkModeRouteObserver } from './codex-work-mode-route.ts';
+import { PanelRefreshCoordinator, type PanelRefreshReaderContext, type PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
+import { panelReadFailure } from './panel-refresh-outcome.ts';
 
 export interface ConversationPanelStateController {
   readonly conversationId: string | null;
@@ -25,7 +27,7 @@ export interface ConversationPanelStateController {
   readonly onSelectBridgeEvent: (eventId: string | null) => void;
 }
 
-export function useConversationPanelState(tabs: readonly ResolvedTab[]): ConversationPanelStateController {
+export function useConversationPanelState(tabs: readonly ResolvedTab[], refreshCoordinator: PanelRefreshCoordinator): ConversationPanelStateController {
   const repository = useRef<ConversationPanelStateRepository | null>(null);
   if (!repository.current) repository.current = createChromeConversationPanelStateRepository();
   const tabsRef = useRef(tabs);
@@ -49,6 +51,8 @@ export function useConversationPanelState(tabs: readonly ResolvedTab[]): Convers
   const [error, setError] = useState('');
   const routeGeneration = useRef(0);
   const editRevision = useRef(0);
+  const storageRevision = useRef(0);
+  const pendingSaves = useRef(new Map<string, Promise<void>>());
 
   function applyStoredState(id: string, state: ConversationPanelState) {
     if (conversationIdRef.current !== id || conversationIdFromPath(window.location.pathname) !== id) return;
@@ -66,9 +70,33 @@ export function useConversationPanelState(tabs: readonly ResolvedTab[]): Convers
 
   function persist(id: string, patch: ConversationPanelStatePatch) {
     if (conversationIdFromPath(window.location.pathname) !== id) return;
-    void repository.current?.update(id, patch).then((result) => {
+    const previous = pendingSaves.current.get(id) ?? Promise.resolve();
+    const save = previous.catch(() => {}).then(async () => {
+      const result = await repository.current?.update(id, patch);
+      if (!result) return;
       if (!result.ok && conversationIdRef.current === id) setError('会話別パネル状態を保存できませんでした。');
     });
+    pendingSaves.current.set(id, save);
+    void save.finally(() => { if (pendingSaves.current.get(id) === save) pendingSaves.current.delete(id); });
+  }
+
+  async function refreshStoredState(id: string, generation: number, context: PanelRefreshReaderContext): Promise<PanelRefreshReadResult> {
+    const pending = pendingSaves.current.get(id);
+    if (pending) await pending;
+    if (!context.isCurrent() || routeGeneration.current !== generation || conversationIdRef.current !== id
+      || conversationIdFromPath(window.location.pathname) !== id) return { skipped: true };
+    const loadEditRevision = editRevision.current;
+    const storageRevisionAtLoad = storageRevision.current;
+    const result = await repository.current!.load(id);
+    if (!context.isCurrent() || routeGeneration.current !== generation || conversationIdRef.current !== id
+      || conversationIdFromPath(window.location.pathname) !== id) return { skipped: true };
+    if (!result.ok) {
+      setError('会話別パネル状態を読み込めませんでした。');
+      return panelReadFailure(result.reason === 'storage-failed' ? 'storage-error' : result.reason);
+    }
+    if (editRevision.current !== loadEditRevision || storageRevision.current !== storageRevisionAtLoad) return { ok: true };
+    applyStoredState(id, result.state);
+    return { ok: true };
   }
 
   function updateViewState(next: PanelViewState) {
@@ -114,6 +142,7 @@ export function useConversationPanelState(tabs: readonly ResolvedTab[]): Convers
     const route = createCodexWorkModeRouteObserver(window);
     let seenInitialRoute = false;
     let unsubscribeState = () => {};
+    let unregisterRefresh = () => {};
     const unsubscribeRoute = route.subscribe((nextId) => {
       if (seenInitialRoute && nextId === conversationIdRef.current) return;
       seenInitialRoute = true;
@@ -134,20 +163,33 @@ export function useConversationPanelState(tabs: readonly ResolvedTab[]): Convers
       setBridgeEventSelection(null);
       unsubscribeState();
       unsubscribeState = () => {};
+      unregisterRefresh();
+      unregisterRefresh = () => {};
+      refreshCoordinator.setRoute(nextId);
       if (!nextId) return;
 
-      let storageRevision = 0;
+      storageRevision.current = 0;
       const loadEditRevision = editRevision.current;
+      unregisterRefresh = refreshCoordinator.register('conversation-state', (context) => refreshStoredState(nextId, generation, context));
       unsubscribeState = repository.current!.subscribe(nextId, (result) => {
         if (routeGeneration.current !== generation || conversationIdRef.current !== nextId) return;
-        storageRevision += 1;
-        if (!result.ok) { setError('会話別パネル状態を読み込めませんでした。'); return; }
+        storageRevision.current += 1;
+        if (!result.ok) {
+          setError('会話別パネル状態を読み込めませんでした。');
+          refreshCoordinator.report('conversation-state', panelReadFailure(result.reason === 'storage-failed' ? 'storage-error' : result.reason));
+          return;
+        }
         applyStoredState(nextId, result.state);
+        refreshCoordinator.report('conversation-state', { ok: true });
       });
-      const revisionAtLoad = storageRevision;
+      const revisionAtLoad = storageRevision.current;
       void repository.current!.load(nextId).then((result) => {
-        if (routeGeneration.current !== generation || conversationIdRef.current !== nextId || storageRevision !== revisionAtLoad) return;
-        if (!result.ok) { setError('会話別パネル状態を読み込めませんでした。'); return; }
+        if (routeGeneration.current !== generation || conversationIdRef.current !== nextId || storageRevision.current !== revisionAtLoad) return;
+        if (!result.ok) {
+          setError('会話別パネル状態を読み込めませんでした。');
+          refreshCoordinator.report('conversation-state', panelReadFailure(result.reason === 'storage-failed' ? 'storage-error' : result.reason));
+          return;
+        }
         const editedDuringLoad = editRevision.current !== loadEditRevision;
         if (!editedDuringLoad) applyStoredState(nextId, result.state);
         else {
@@ -160,14 +202,16 @@ export function useConversationPanelState(tabs: readonly ResolvedTab[]): Convers
             bridgeEventSelection: bridgeEventSelectionRef.current,
           });
         }
+        refreshCoordinator.report('conversation-state', { ok: true });
       });
     });
     return () => {
       routeGeneration.current += 1;
+      unregisterRefresh();
       unsubscribeState();
       unsubscribeRoute();
     };
-  }, []);
+  }, [refreshCoordinator]);
 
   const visibleTabKey = tabs.map(({ id }) => id).join('|');
   useEffect(() => {

@@ -7,11 +7,11 @@ const root = new URL('../src/content/', import.meta.url);
 test('C欄に会話別ON/OFFと状態を置き、event owner会話を渡す', async () => {
   const [card, watchPanel, control] = await Promise.all([
     readFile(new URL('CodexBridgeNotificationCard.tsx', root), 'utf8'),
-    readFile(new URL('CodexBridgeWatchPanel.tsx', root), 'utf8'),
+    readFile(new URL('CodexBridgeWatchPanelBody.tsx', root), 'utf8'),
     readFile(new URL('CodexBridgeTerminalAnswerAutoReflectControl.tsx', root), 'utf8'),
   ]);
   assert.match(card, /CodexBridgeTerminalAnswerAutoReflectControl conversationId=\{conversationId\}/);
-  assert.match(watchPanel, /CodexBridgeNotificationCard conversationId=\{conversationId\}/);
+  assert.match(watchPanel, /CodexBridgeNotificationCard conversationId=\{model\.conversationId\}/);
   assert.match(control, /監視終了時に最終回答を入力欄へ自動反映/);
   assert.match(control, /role="status"/);
   assert.match(control, /autoReflectTerminalAnswer/);

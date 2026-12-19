@@ -20,7 +20,8 @@ test('パネルのスピーカー1個は実効音声状態を示し、会話別m
   assert.equal((component.match(/className="statistics-conversation-mute-toggle"/g) ?? []).length, 1);
   assert.doesNotMatch(component, /statistics-sound-toggle|toggleSound|onToggleAnswerCompletionSound|soundTogglePending/);
   assert.match(component, /const speakerMuted = !answerCompletionSoundEnabled \|\| conversationMuted/);
-  assert.match(component, /const speakerStatus = `全体の回答完了音は\$\{answerCompletionSoundEnabled \? 'ON' : 'OFF'\}です。このタブ・会話のミュートは\$\{conversationMuted \? 'ON' : 'OFF'\}です。`/);
+  assert.match(component, /const conversationMuteLabel = conversationMuteLoaded \? \(conversationMuted \? 'ON' : 'OFF'\) : '未確認'/);
+  assert.match(component, /const speakerStatus = `全体の回答完了音は\$\{answerCompletionSoundEnabled \? 'ON' : 'OFF'\}です。このタブ・会話のミュートは\$\{conversationMuteLabel\}です。`/);
   assert.match(component, /aria-label=\{conversationSpeakerLabel\}/);
   assert.match(component, /aria-pressed=\{conversationMuted\}/);
   assert.match(component, /title=\{conversationSpeakerTitle\}/);

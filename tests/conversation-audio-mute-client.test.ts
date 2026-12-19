@@ -41,6 +41,8 @@ test('mute clientはsender検証拒否とruntime未応答を保存失敗から�
   assert.deepEqual(await rejected.load('conversation-A'), { ok: false, reason: 'sender-unverified' });
   const unavailable = new ConversationAudioMuteClient({ async sendMessage() { throw new Error('no response'); } });
   assert.deepEqual(await unavailable.load('conversation-A'), { ok: false, reason: 'runtime-unavailable' });
+  const invalidated = new ConversationAudioMuteClient({ async sendMessage() { throw new Error('Extension context invalidated.'); } });
+  assert.deepEqual(await invalidated.load('conversation-A'), { ok: false, reason: 'context-invalidated' });
 });
 
 test('mute済み再生route応答は既定Content Script playerを呼ばず、エラーにも数えない', async () => {

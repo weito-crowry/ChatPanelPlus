@@ -41,26 +41,28 @@ test('panel見出しはプロジェクト名metadata変更を再読込し、ブ�
 });
 
 test('A/B/Cカードは既存のowner・ACK・最終回答契約を保つ', async () => {
-  const [list, watch, notifications] = await Promise.all([
+  const [list, threadListPanel, watch, watchBody, notifications] = await Promise.all([
     read('../src/content/CodexBridgeList.tsx'),
+    read('../src/content/CodexBridgeThreadListPanel.tsx'),
     read('../src/content/CodexBridgeWatchPanel.tsx'),
+    read('../src/content/CodexBridgeWatchPanelBody.tsx'),
     read('../src/content/CodexBridgeNotificationCard.tsx'),
   ]);
   assert.match(list, /phase6-bridge-columns/);
-  assert.match(list, /phase6-card-a/);
+  assert.match(threadListPanel, /phase6-card-a/);
   assert.match(list, /<CodexBridgeWatchPanel[\s\S]*?conversationId=\{conversationId\}/);
   assert.match(list, /CODEX_BRIDGE_MCP_GET_THREADS/);
   assert.doesNotMatch(list, /running_only\s*:/);
   assert.match(list, /runningOnly: true/);
   assert.match(list, /loadRunningSummary\(targetId\)/);
   assert.match(list, /connection !== 'connected' \|\| !targetId/);
-  assert.match(watch, /phase6-card-b/);
+  assert.match(watchBody, /phase6-card-b/);
   assert.match(notifications, /phase6-card-c/);
   assert.match(await read('../src/content/useCodexBridgeEventAcknowledger.ts'), /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
   assert.match(watch, /CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER/);
   assert.match(watch, /event\.ownerConversationId !== currentConversationId/);
-  assert.match(watch, /選択threadの監視を開始/);
-  assert.match(watch, /選択threadの監視を解除/);
+  assert.match(watchBody, /選択threadの監視を開始/);
+  assert.match(watchBody, /選択threadの監視を解除/);
   assert.match(notifications, /未確認の終了通知を確認/);
   assert.match(notifications, /ChatGPT入力欄へ挿入/);
 });
