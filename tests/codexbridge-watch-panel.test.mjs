@@ -11,6 +11,8 @@ const presentationPath = fileURLToPath(new URL('../src/content/codexbridge-watch
 const feedbackPath = fileURLToPath(new URL('../src/content/codexbridge-watch-start-feedback.ts', import.meta.url));
 const autoWatchControlPath = fileURLToPath(new URL('../src/content/CodexBridgeAutoWatchControl.tsx', import.meta.url));
 const acknowledgerPath = fileURLToPath(new URL('../src/content/useCodexBridgeEventAcknowledger.ts', import.meta.url));
+const listStatusPath = fileURLToPath(new URL('../src/content/codexbridge-watch-list-status.tsx', import.meta.url));
+const answerActionsPath = fileURLToPath(new URL('../src/content/codexbridge-watch-answer-actions.ts', import.meta.url));
 
 test('watch UI selects terminal events and fetches only after an explicit click', async () => {
   const [source, card] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8')]);
@@ -40,23 +42,24 @@ test('自動監視の技術情報は直近照合の理由・件数・時刻だ�
 });
 
 test('copy and insertion are independent user actions and the answer is rendered as text', async () => {
-  const [source, card] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8')]);
+  const [source, card, actions] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8'), readFile(answerActionsPath, 'utf8')]);
   assert.match(card, /onClick=\{\(\) => \{ void onCopyAnswer\(selectedEvent, displayedAnswer\.text\); \}\}/);
   assert.match(card, /onClick=\{\(\) => onInsertAnswer\(selectedEvent, displayedAnswer\.text\)\}/);
-  assert.match(source, /navigator\.clipboard\.writeText\(text\)/);
-  assert.match(source, /insertAtCaret\(text, environment, snapshot\)/);
+  assert.match(actions, /navigator\.clipboard\.writeText\(text\)/);
+  assert.match(actions, /await navigator\.clipboard\.writeText\(text\);\s*if \(!options\.isCurrent\(event\)\) return/);
+  assert.match(actions, /insertAtCaret\(text, environment, snapshot\)/);
   assert.match(card, /<pre className="codex-bridge-answer-text">\{displayedAnswer\.text\}<\/pre>/);
   assert.doesNotMatch(card, /dangerouslySetInnerHTML/);
   assert.doesNotMatch(source, /CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER[\s\S]{0,300}CODEX_BRIDGE_MCP_GET_STATUS/);
 });
 
 test('answer retrieval leaves the composer draft untouched and never sends automatically', async () => {
-  const [source, card] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8')]);
+  const [source, card, actions] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8'), readFile(answerActionsPath, 'utf8')]);
   const retrieval = source.slice(source.indexOf('async function fetchSelectedAnswer'), source.indexOf('async function clearVisibleEvents'));
   assert.doesNotMatch(retrieval, /insertAtCaret|clearComposer|requestSubmit|\.submit\(/);
   assert.doesNotMatch(card, /type="submit"/);
   assert.match(card, /onClick=\{\(\) => onInsertAnswer\(selectedEvent, displayedAnswer\.text\)\}/);
-  assert.match(source, /insertAtCaret\(text, environment, snapshot\)/);
+  assert.match(actions, /insertAtCaret\(text, environment, snapshot\)/);
 });
 
 test('conversation owner is required for watch data, final-answer actions, and ACK; raw shared storage is never rendered', async () => {
@@ -135,8 +138,8 @@ test('Aのthread選択・更新は監視開始を送らず、Bの明示ボタン
 });
 
 test('選択変更・A更新・明示再試行で旧エラーを整理し、disabled理由と取得失敗を明示する', async () => {
-  const [source, presentation] = await Promise.all([
-    readFile(sourcePath, 'utf8'), readFile(presentationPath, 'utf8'),
+  const [source, presentation, listStatus] = await Promise.all([
+    readFile(sourcePath, 'utf8'), readFile(presentationPath, 'utf8'), readFile(listStatusPath, 'utf8'),
   ]);
   assert.match(source, /watchStartFeedback\.current\.invalidate\(\);\s*setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[selected\?\.targetId, selected\?\.threadId\]\)/);
   assert.match(source, /setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[watchFeedbackResetToken\]\)/);
@@ -153,8 +156,11 @@ test('選択変更・A更新・明示再試行で旧エラーを整理し、disa
   assert.match(presentation, /Aのスレッド一覧で対象を選択してください/);
   assert.match(presentation, /Bridge接続IDが未取得です/);
   assert.match(presentation, /会話IDを確認できません/);
-  assert.match(source, /role="alert">\{watchListFailureLabel\(listFailure\)\}/);
-  assert.match(source, /再試行/);
+  assert.match(source, /<CodexBridgeWatchListStatus failure=\{listFailure\}/);
+  assert.match(listStatus, /watchListFailureLabel\(failure\)/);
+  assert.match(listStatus, /onClick=\{onRetry\}>再試行/);
+  assert.match(listStatus, /保存済み一覧を表示中/);
+  assert.match(listStatus, /一覧と通知件数は未取得です/);
 });
 
 test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一覧として表示しない', async () => {
@@ -174,9 +180,28 @@ test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一�
   assert.match(source, /currentItems\.length === 0 && listIsCurrent && !listLoading && !listFailure/);
   assert.match(source, /listIsCurrent && !listFailure \? `\$\{currentItems\.length\}件` : '—'/);
   assert.match(source, /listFailureConversationId/);
+  assert.match(source, /shouldRetainWatchListAfterFailure\(reason, listConversationId, ownerConversationId\)/);
+  assert.match(source, /setCurrentConnectionId\(null\); setListFailure\(reason\)/);
+  assert.match(source, /listAvailable = Boolean\(listIsCurrent && !listLoading && !listFailure && currentConnectionId\)/);
+  assert.match(source, /type: kind === 'foreground' \|\| kind === 'manual'/);
+  assert.match(source, /listSnapshotAt/);
   assert.match(coordinator, /CODEX_BRIDGE_WATCH_LIST_TIMEOUT_MS = 25_000/);
   assert.match(coordinator, /this\.automaticPaused \|\| this\.active !== null/);
   assert.match(response, /'sender-unverified' \| 'storage-error' \| 'invalid-response' \| 'timeout'/);
+});
+
+test('retained or connection-mismatched data cannot launch stale operations', async () => {
+  const [source, watchList, card, answers] = await Promise.all([
+    readFile(sourcePath, 'utf8'), readFile(watchListPath, 'utf8'), readFile(cardPath, 'utf8'), readFile(answerActionsPath, 'utf8'),
+  ]);
+  assert.match(source, /if \(!listAvailable \|\| item\.connectionId !== currentConnectionId\) return/);
+  assert.match(watchList, /disabled=\{!actionsAvailable \|\| !sameConnection\}/);
+  assert.match(card, /disabled=\{!listAvailable \|\| busyKey !== '' \|\| events\.length === 0\}/);
+  assert.match(card, /通知件数は未取得です/);
+  assert.match(card, /disabled=\{!listAvailable \|\| answerBusy/);
+  assert.match(card, /disabled=\{!listAvailable\}/);
+  assert.match(answers, /if \(!options\.isCurrent\(event\)\) return/);
+  assert.match(source, /event\.connectionId === currentConnectionId/);
 });
 
 test('retrieved body completeness is labeled and Markdown whitespace remains visible', async () => {

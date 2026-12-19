@@ -8,6 +8,7 @@ type Props = Readonly<{
   selectedEvent: CodexBridgeTerminalEvent | null;
   selectedEventId: string | null;
   currentConnectionId: string | null;
+  listAvailable: boolean;
   busyKey: string;
   answerBusy: boolean;
   answerMessage: string;
@@ -29,7 +30,7 @@ function dateLabel(value: string | null): string {
 }
 
 export function CodexBridgeNotificationCard({
-  conversationId, events, selectedEvent, selectedEventId, currentConnectionId, busyKey, answerBusy, answerMessage,
+  conversationId, events, selectedEvent, selectedEventId, currentConnectionId, listAvailable, busyKey, answerBusy, answerMessage,
   operationMessage, displayedAnswer, threadLabel, onAcknowledge, onClear, onSelectEvent, onFetchAnswer, onCopyAnswer, onInsertAnswer,
 }: Props) {
   return (
@@ -37,21 +38,23 @@ export function CodexBridgeNotificationCard({
       <div className="codex-bridge-event-heading">
         <h2>C 通知・最終回答</h2>
         <button type="button" className="codex-bridge-button" onClick={onAcknowledge}
-          disabled={busyKey !== '' || !events.some((event) => !event.acknowledgedAt)}>
+          disabled={!listAvailable || busyKey !== '' || !events.some((event) => !event.acknowledgedAt)}>
           {busyKey === 'acknowledge' ? '確認中…' : '未確認の終了通知を確認'}
         </button>
         <button type="button" className="codex-bridge-button" onClick={onClear}
-          disabled={busyKey !== '' || events.length === 0}>
+          disabled={!listAvailable || busyKey !== '' || events.length === 0}>
           {busyKey === 'clear' ? '削除中…' : '通知をクリア'}
         </button>
       </div>
       <CodexBridgeTerminalAnswerAutoReflectControl conversationId={conversationId} />
       {operationMessage && <p className="codex-bridge-note" role="status">{operationMessage}</p>}
-      {events.length === 0 && <p className="codex-bridge-empty">通知イベントはありません。</p>}
+      {events.length === 0 && <p className="codex-bridge-empty">
+        {listAvailable ? '通知イベントはありません。' : '通知件数は未取得です。'}
+      </p>}
       {events.length > 0 && <ul className="codex-bridge-event-list" aria-label="監視終了イベント一覧">
         {events.map((event) => <li key={event.eventId} className="codex-bridge-event-item">
           <button type="button" className="codex-bridge-event-select" aria-pressed={event.eventId === selectedEventId}
-            onClick={() => onSelectEvent(event.eventId)}>
+            onClick={() => onSelectEvent(event.eventId)} disabled={!listAvailable || event.connectionId !== currentConnectionId}>
             <strong>{eventKindLabel(event.status)} · {threadLabel(event.targetId, event.threadId)}</strong>
             <small>検出: {dateLabel(event.detectedAt)}</small>
             <small>{event.acknowledgedAt ? 'ユーザー確認済み' : '未確認の終了通知'}</small>
@@ -72,7 +75,7 @@ export function CodexBridgeNotificationCard({
           <small>event ID: {selectedEvent.eventId} · turn ID: {selectedEvent.turnId} · thread ID: {selectedEvent.threadId}</small>
         </details>
         <button type="button" className="codex-bridge-button" onClick={onFetchAnswer}
-          disabled={answerBusy || selectedEvent.connectionId !== currentConnectionId}>
+          disabled={!listAvailable || answerBusy || selectedEvent.connectionId !== currentConnectionId}>
           {answerBusy ? '最終回答を取得中…' : '最終回答を取得'}
         </button>
         {selectedEvent.connectionId !== currentConnectionId && <p className="codex-bridge-note">イベント発生時のBridge接続先と現在の接続先が一致しません。</p>}
@@ -83,9 +86,9 @@ export function CodexBridgeNotificationCard({
               <p className="codex-bridge-note">Bridge応答には切詰め情報がないため、取得本文の完全性は確認できません。</p>}
             <div className="codex-bridge-answer-actions">
               <button type="button" className="codex-bridge-button" onMouseDown={(event) => event.preventDefault()}
-                onClick={() => { void onCopyAnswer(selectedEvent, displayedAnswer.text); }}>コピー</button>
+                onClick={() => { void onCopyAnswer(selectedEvent, displayedAnswer.text); }} disabled={!listAvailable}>コピー</button>
               <button type="button" className="codex-bridge-button" onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onInsertAnswer(selectedEvent, displayedAnswer.text)}>ChatGPT入力欄へ挿入</button>
+                onClick={() => onInsertAnswer(selectedEvent, displayedAnswer.text)} disabled={!listAvailable}>ChatGPT入力欄へ挿入</button>
             </div>
             <pre className="codex-bridge-answer-text">{displayedAnswer.text}</pre>
           </>}

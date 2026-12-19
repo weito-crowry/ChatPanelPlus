@@ -73,9 +73,10 @@ test('256-ID snapshot traverses the real owner-authenticated handler in accepted
     async stopWatch() { return false; },
     async list() { return []; },
     async listEvents() { return []; },
+    async listSnapshot() { return { items: [], events: [] }; },
     async read() { return null; },
     async readEvent() { return null; },
-    async refreshForeground() {},
+    requestForegroundRefresh() {},
     async acknowledgeEvents(ownerConversationId: string, ids: readonly string[]) {
       if (ownerConversationId !== 'test' || ids.length > 128) return false;
       acceptedBatches.push([...ids]);

@@ -17,11 +17,13 @@ type Props = Readonly<{
   selection: ConversationPanelWatchSelection | null;
   threadCandidates: readonly Pick<CodexBridgeThread, 'id' | 'targetId' | 'title'>[];
   busyKey: string;
+  actionsAvailable: boolean;
   onSelect: (item: CodexBridgeWatchSnapshot) => void;
   onStop: (item: CodexBridgeWatchSnapshot) => void;
 }>;
 
-export function CodexBridgeWatchList({ items, currentConnectionId, selection, threadCandidates, busyKey, onSelect, onStop }: Props) {
+export function CodexBridgeWatchList({ items, currentConnectionId, selection, threadCandidates, busyKey,
+  actionsAvailable, onSelect, onStop }: Props) {
   const idPrefix = useId();
   return <ul className="codex-bridge-watch-list" aria-label="監視対象一覧">
     {items.map((item, index) => {
@@ -34,12 +36,13 @@ export function CodexBridgeWatchList({ items, currentConnectionId, selection, th
       return <li key={item.watchId} className="codex-bridge-watch-item">
         <div className="codex-bridge-watch-heading">
           <button type="button" title={item.threadId} aria-describedby={threadIdDescriptionId}
-            className="codex-bridge-watch-select" aria-pressed={isSelected} onClick={() => onSelect(item)}>
+            className="codex-bridge-watch-select" aria-pressed={isSelected} onClick={() => onSelect(item)}
+            disabled={!actionsAvailable || !sameConnection}>
             <strong>{codexBridgeWatchThreadLabel(threadCandidates, item.targetId, item.threadId, true)}</strong>
           </button>
           <span id={threadIdDescriptionId} className="phase6-sr-only">スレッドID：{item.threadId}</span>
           <button type="button" className="codex-bridge-button" onClick={() => onStop(item)}
-            disabled={busyKey !== ''} aria-label={`${item.threadId}の監視を解除`}>
+            disabled={!actionsAvailable || busyKey !== '' || !sameConnection} aria-label={`${item.threadId}の監視を解除`}>
             {busyKey === `stop:${item.watchId}` ? '解除中…' : '解除'}
           </button>
         </div>
