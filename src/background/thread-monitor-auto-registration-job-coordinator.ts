@@ -27,10 +27,12 @@ import {
 export class CodexBridgeAutoWatchCompletionJobs {
   private readonly dependencies: AutoWatchCompletionJobDependencies;
   private readonly now: () => number;
+  private readonly processEpoch: string;
   private readonly setTimer: (callback: () => void, milliseconds: number) => ReturnType<typeof setTimeout>;
   private readonly clearTimer: (timer: ReturnType<typeof setTimeout>) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly flights = new Set<string>();
+  private readonly rebasedGenerations = new Map<string, number>();
   private readonly storageRetries = new Map<string, Readonly<{ expiresAt: number; attempt: number; nextRetryAt: number }>>();
   private storageRecoveryDeadline: number | null = null;
   private storageRecoveryAttempt = 0;
@@ -38,12 +40,13 @@ export class CodexBridgeAutoWatchCompletionJobs {
 
   constructor(dependencies: AutoWatchCompletionJobDependencies) {
     this.dependencies = dependencies; this.now = dependencies.now ?? Date.now;
+    this.processEpoch = dependencies.processEpoch ?? globalThis.crypto.randomUUID();
     this.setTimer = dependencies.setTimer ?? setTimeout; this.clearTimer = dependencies.clearTimer ?? clearTimeout;
   }
 
   async accept(input: AutoWatchCompletionJobInput): Promise<CodexBridgeAutoWatchRegistrationResult> {
     const now = this.now();
-    const job = createAutoWatchCompletionJob(input, now);
+    const job = createAutoWatchCompletionJob(input, now, this.processEpoch);
     if (!job) {
       const expired = Number.isSafeInteger(input.detectedAt)
         && now >= input.detectedAt + CODEX_BRIDGE_AUTO_WATCH_COMPLETION_TTL_MS;
@@ -89,6 +92,7 @@ export class CodexBridgeAutoWatchCompletionJobs {
   async cancel(targetId: string, connectionId: string, ownerConversationId: string,
     candidate?: Pick<CodexBridgeAutoWatchExpectedTurn, 'threadId' | 'turnId'>, reason: 'explicit-skip' | 'auto-watch-disabled' = 'explicit-skip'): Promise<boolean> {
     const now = this.now();
+    const cancelledKeys: string[] = [];
     const saved = await this.mutate((state) => {
       const jobs: AutoWatchCompletionJob[] = [];
       const tombstones = sortedTombstones(state.tombstones, now);
@@ -96,6 +100,7 @@ export class CodexBridgeAutoWatchCompletionJobs {
         if (job.targetId !== targetId || job.connectionId !== connectionId || job.ownerConversationId !== ownerConversationId) {
           jobs.push(job); continue;
         }
+        cancelledKeys.push(job.dedupeKey);
         const updatedCandidates = job.candidates.map((item) => candidate && (item.threadId !== candidate.threadId || item.turnId !== candidate.turnId)
           ? item : item.state === 'done' ? item : { ...item, state: 'done' as const, reason, registeredCount: 0 as const });
         const allDone = updatedCandidates.every((item) => item.state === 'done');
@@ -106,6 +111,7 @@ export class CodexBridgeAutoWatchCompletionJobs {
       }
       return { state: { version: 1 as const, jobs, tombstones: sortedTombstones(tombstones, now) }, value: true };
     });
+    if (saved === true) for (const key of cancelledKeys) this.rebasedGenerations.delete(key);
     void this.schedule().catch(() => {});
     return saved === true;
   }
@@ -169,9 +175,12 @@ export class CodexBridgeAutoWatchCompletionJobs {
         this.flights.delete(job.dedupeKey);
         const after = await this.read();
         if (!after) this.deferStorageRetry(job.dedupeKey, job.expiresAt);
-        else if (after.jobs.some((item) => item.dedupeKey === job.dedupeKey && item.status === 'running')) {
-          this.deferStorageRetry(job.dedupeKey, job.expiresAt);
-        } else this.storageRetries.delete(job.dedupeKey);
+        else {
+          if (!after.jobs.some((item) => item.dedupeKey === job.dedupeKey)) this.rebasedGenerations.delete(job.dedupeKey);
+          if (after.jobs.some((item) => item.dedupeKey === job.dedupeKey && item.status === 'running')) {
+            this.deferStorageRetry(job.dedupeKey, job.expiresAt);
+          } else this.storageRetries.delete(job.dedupeKey);
+        }
       }
     }
     await this.schedule();
@@ -198,12 +207,20 @@ export class CodexBridgeAutoWatchCompletionJobs {
       await this.finishAll(key, 'owner-tab-unavailable', 'owner-tab-unavailable');
       return;
     }
-    for (const candidate of started.candidates) {
-      if (candidate.state === 'done') continue;
+    for (const originalCandidate of started.candidates) {
+      const latest = await this.findJob(key);
+      if (!latest || latest.status === 'cancelled') return;
+      const candidate = latest.candidates.find((item) => item.threadId === originalCandidate.threadId);
+      if (!candidate || candidate.state === 'done') continue;
+      const rebasedGeneration = this.rebasedGenerations.get(key);
+      const candidateJob = rebasedGeneration === undefined ? latest : { ...latest, generation: rebasedGeneration,
+        processEpoch: this.processEpoch };
+      const allowGenerationRebase = candidateJob.processEpoch !== this.processEpoch;
       const marked = await this.setCandidateState(key, candidate.threadId, 'running');
       if (!marked) { await this.retryJob(key, 'storage-error'); return; }
       let outcome: AutoWatchJobCandidateResult;
-      try { outcome = await this.dependencies.processCandidate(started, candidate, ownerTabId); }
+      try { outcome = await this.dependencies.processCandidate(candidateJob, candidate, ownerTabId, allowGenerationRebase,
+        (generation) => this.rebasedGenerations.set(key, generation)); }
       catch { outcome = { status: 'retry', reason: 'bridge-read-failed', registeredCount: 0,
         lastFailure: 'unknown-error', stage: 'running-snapshot', elapsedMs: 0 }; }
       if ((candidate.recoveredAttempt || candidate.state === 'running')
@@ -213,6 +230,9 @@ export class CodexBridgeAutoWatchCompletionJobs {
       if (outcome.reason === 'completion-job-expired') {
         await this.finishJob(key, 'expired', 'completion-job-expired');
         return;
+      }
+      if (Number.isSafeInteger(outcome.verifiedGeneration) && outcome.verifiedGeneration! >= 0) {
+        this.rebasedGenerations.set(key, outcome.verifiedGeneration!);
       }
       if (outcome.status === 'done') {
         const saved = await this.completeCandidate(key, candidate.threadId, outcome);
@@ -236,7 +256,7 @@ export class CodexBridgeAutoWatchCompletionJobs {
   }
 
   private async finishAll(key: string, reason: CodexBridgeAutoWatchRegistrationReason, failure: string): Promise<void> {
-    await this.mutate((state) => {
+    const saved = await this.mutate((state) => {
       const job = state.jobs.find((item) => item.dedupeKey === key);
       if (!job) return state;
       const next = { ...job, status: 'cancelled' as const, nextRetryAt: null, lastFailure: failure,
@@ -245,11 +265,12 @@ export class CodexBridgeAutoWatchCompletionJobs {
       return { ...state, jobs: state.jobs.filter((item) => item.dedupeKey !== key),
         tombstones: sortedTombstones([...state.tombstones, tombstoneFrom(next, 'cancelled', this.now())], this.now()) };
     });
+    if (saved !== null) this.rebasedGenerations.delete(key);
   }
 
   private async finishJob(key: string, status: 'complete' | 'expired', failure: string | null): Promise<void> {
     const now = this.now();
-    await this.mutate((state) => {
+    const saved = await this.mutate((state) => {
       const job = state.jobs.find((item) => item.dedupeKey === key);
       if (!job) return state;
       const next = { ...job, status, nextRetryAt: null, lastFailure: failure,
@@ -258,10 +279,14 @@ export class CodexBridgeAutoWatchCompletionJobs {
       return { version: 1 as const, jobs: state.jobs.filter((item) => item.dedupeKey !== key),
         tombstones: sortedTombstones([...state.tombstones, tombstoneFrom(next, status, now)], now) };
     });
+    if (saved !== null) this.rebasedGenerations.delete(key);
   }
 
   private async completeCandidate(key: string, threadId: string, result: AutoWatchJobCandidateResult): Promise<boolean> {
-    return this.updateJob(key, (job) => ({ ...job, lastStage: result.stage ?? job.lastStage,
+    return this.updateJob(key, (job) => ({ ...job,
+      ...(Number.isSafeInteger(result.verifiedGeneration) && result.verifiedGeneration! >= 0
+        ? { generation: result.verifiedGeneration!, processEpoch: this.processEpoch } : {}),
+      lastStage: result.stage ?? job.lastStage,
       lastStageElapsedMs: this.boundedElapsed(result.elapsedMs, job.lastStageElapsedMs), candidates: job.candidates.map((candidate) => candidate.threadId === threadId
       ? { ...candidate, state: 'done', reason: result.reason, registeredCount: result.registeredCount } : candidate) }));
   }
@@ -272,7 +297,10 @@ export class CodexBridgeAutoWatchCompletionJobs {
   }
 
   private async resetCandidate(key: string, threadId: string, result: AutoWatchJobCandidateResult): Promise<boolean> {
-    return this.updateJob(key, (job) => ({ ...job, lastFailure: result.lastFailure ?? result.reason,
+    return this.updateJob(key, (job) => ({ ...job,
+      ...(Number.isSafeInteger(result.verifiedGeneration) && result.verifiedGeneration! >= 0
+        ? { generation: result.verifiedGeneration!, processEpoch: this.processEpoch } : {}),
+      lastFailure: result.lastFailure ?? result.reason,
       lastStage: result.stage ?? job.lastStage, lastStageElapsedMs: this.boundedElapsed(result.elapsedMs, job.lastStageElapsedMs),
       candidates: job.candidates.map((candidate) => candidate.threadId === threadId
       ? { ...candidate, state: 'pending', reason: null, registeredCount: 0 } : candidate) }));

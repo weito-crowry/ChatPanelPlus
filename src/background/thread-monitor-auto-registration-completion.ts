@@ -16,6 +16,7 @@ import type { CodexBridgeOwnerIdentity } from './thread-monitor-owner-lease.ts';
 import type { OwnerMuteResult, RuntimeOwnerClaim } from './thread-monitor-auto-registration-owner.ts';
 
 type Mutation<T> = (operation: (state: AutoState) => AutoState | { state: AutoState; value: T }) => Promise<T | null>;
+type RegistrationOnceResult = CodexBridgeAutoWatchRegistrationResult & Readonly<{ verifiedGeneration?: number }>;
 type Dependencies = Readonly<{
   monitor: Pick<CodexBridgeThreadMonitor, 'read' | 'startWatch' | 'updateOwnerMute' | 'scheduleTargetRequest'>;
   resolveAccess: () => Promise<CodexBridgeMonitorAccess>;
@@ -50,8 +51,9 @@ const ownerClaimReason: Record<Exclude<RuntimeOwnerClaim, 'current'>, CodexBridg
 
 function result(registeredCount: number, outcomes: Map<CodexBridgeAutoWatchRegistrationReason, number>,
   lastFailure: CodexBridgeAutoWatchFailure | null = null, stage: CodexBridgeAutoWatchRegistrationStage = 'watch-start',
-  elapsedMs = 0): CodexBridgeAutoWatchRegistrationResult {
-  return { registeredCount, outcomes: Array.from(outcomes, ([reason, count]) => ({ reason, count })), lastFailure, stage, elapsedMs };
+  elapsedMs = 0, verifiedGeneration?: number): RegistrationOnceResult {
+  return { registeredCount, outcomes: Array.from(outcomes, ([reason, count]) => ({ reason, count })), lastFailure, stage, elapsedMs,
+    ...(verifiedGeneration === undefined ? {} : { verifiedGeneration }) };
 }
 
 function watchedReason(ownerConversationId: string | undefined, ownerTabId: number | undefined,
@@ -64,7 +66,8 @@ function watchedReason(ownerConversationId: string | undefined, ownerTabId: numb
 export async function registerCompletedAnswerOnce(dependencies: Dependencies, targetId: string, candidateConnectionId: string,
   ownerTabId: number, conversationId: string, candidateThreadIds: readonly string[],
   candidateExpectedTurns: readonly CodexBridgeAutoWatchExpectedTurn[] = [], candidateGeneration?: number,
-  completionExpiresAt?: number): Promise<CodexBridgeAutoWatchRegistrationResult> {
+  completionExpiresAt?: number, allowGenerationRebase = false,
+  onGenerationVerified?: (generation: number) => void): Promise<RegistrationOnceResult> {
   const outcomes = new Map<CodexBridgeAutoWatchRegistrationReason, number>();
   let registrationStage: CodexBridgeAutoWatchRegistrationStage = 'owner-recheck';
   let stageStartedAt = Date.now();
@@ -104,7 +107,7 @@ export async function registerCompletedAnswerOnce(dependencies: Dependencies, ta
   if (candidateGeneration !== undefined && access.generation === undefined) {
     return stop('candidate-generation-unavailable', 'protocol-error');
   }
-  if (candidateGeneration !== undefined && access.generation !== candidateGeneration) {
+  if (candidateGeneration !== undefined && !allowGenerationRebase && access.generation !== candidateGeneration) {
     return stop('generation-changed', 'connection-changed');
   }
   if (!dependencies.ownerLeasesEnabled && !await dependencies.ownerTabMatches(ownerTabId, conversationId).catch(() => false)) {
@@ -179,6 +182,7 @@ export async function registerCompletedAnswerOnce(dependencies: Dependencies, ta
     return stop('candidate-turn-unavailable', 'protocol-error');
   }
   const candidates: CodexBridgeThread[] = [];
+  let verifiedGeneration: number | undefined;
   let missingCount = 0;
   let failure: CodexBridgeAutoWatchFailure | null = null;
   for (const candidateId of candidateThreadIds) {
@@ -200,6 +204,10 @@ export async function registerCompletedAnswerOnce(dependencies: Dependencies, ta
       continue;
     }
     const thread = matches[0]!;
+    if (candidateGeneration !== undefined && allowGenerationRebase) {
+      verifiedGeneration = latestAccess.generation;
+      onGenerationVerified?.(latestAccess.generation!);
+    }
     if (isWorkflowChildAutoRegistrationExcluded(thread)) {
       add('workflow-child-excluded');
       continue;
@@ -295,5 +303,5 @@ export async function registerCompletedAnswerOnce(dependencies: Dependencies, ta
   }
   const elapsedMs = stageElapsed();
   await dependencies.recordFailureForEntry(entry, failure);
-  return result(registeredCount, outcomes, failure, registrationStage, elapsedMs);
+  return result(registeredCount, outcomes, failure, registrationStage, elapsedMs, verifiedGeneration);
 }

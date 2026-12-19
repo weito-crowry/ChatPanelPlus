@@ -72,6 +72,7 @@ export class CodexBridgeAutoThreadRegistration {
     ownerLeases?: Pick<CodexBridgeSessionOwnerLeases, 'claim' | 'release'>
       & Partial<Pick<CodexBridgeSessionOwnerLeases, 'resolveOwner'>>,
     onOwnerClaim?: (identity: CodexBridgeOwnerIdentity, tabId: number) => Promise<void>,
+    processEpoch?: string,
   ) {
     this.storage = storage; this.alarms = alarms; this.monitor = monitor; this.resolveAccess = resolveAccess;
     this.loadOwnerMute = loadOwnerMute; this.ownerTabMatches = ownerTabMatches; this.ownerTabCanBeRebound = ownerTabCanBeRebound;
@@ -88,7 +89,9 @@ export class CodexBridgeAutoThreadRegistration {
       storage, alarms, withStorage: (operation) => this.queues.withStorage(operation),
       withTarget: (job, operation) => this.queues.withTarget(this.entryKey(job.connectionId, job.targetId, job.ownerConversationId), operation),
       resolveOwnerTab: (job) => this.resolveCompletionJobOwner(job),
-      processCandidate: (job, candidate, ownerTabId) => this.processCompletionJobCandidate(job, candidate, ownerTabId),
+      processCandidate: (job, candidate, ownerTabId, allowGenerationRebase, onGenerationVerified) =>
+        this.processCompletionJobCandidate(job, candidate, ownerTabId, allowGenerationRebase, onGenerationVerified),
+      ...(processEpoch === undefined ? {} : { processEpoch }),
     });
   }
 
@@ -406,7 +409,8 @@ export class CodexBridgeAutoThreadRegistration {
   }
 
   private async processCompletionJobCandidate(job: AutoWatchCompletionJob, candidate: AutoWatchJobCandidate,
-    ownerTabId: number): Promise<AutoWatchJobCandidateResult> {
+    ownerTabId: number, allowGenerationRebase: boolean,
+    onGenerationVerified: (generation: number) => void): Promise<AutoWatchJobCandidateResult> {
     const outcome = await registerCompletedAnswerOnce({
       monitor: this.monitor, resolveAccess: this.resolveAccess, loadOwnerMute: this.loadOwnerMute,
       ownerLeasesEnabled: Boolean(this.ownerLeases),
@@ -418,19 +422,23 @@ export class CodexBridgeAutoThreadRegistration {
         this.recordFailureForOwner(connectionId, targetId, tabId, ownerConversationId, failure),
       recordFailureForEntry: (entry, failure) => this.recordFailureForEntry(entry, failure),
     }, job.targetId, job.connectionId, ownerTabId, job.ownerConversationId, [candidate.threadId],
-    [{ threadId: candidate.threadId, turnId: candidate.turnId }], job.generation, job.expiresAt);
+    [{ threadId: candidate.threadId, turnId: candidate.turnId }], job.generation, job.expiresAt,
+    allowGenerationRebase, onGenerationVerified);
     const reason = outcome.outcomes[0]?.reason ?? 'bridge-read-failed';
     const registeredCount = Math.min(1, outcome.registeredCount) as 0 | 1;
     const transient = Boolean(outcome.lastFailure && RETRYABLE_COMPLETION_FAILURES.has(outcome.lastFailure));
     if (registeredCount || transient) return { status: registeredCount ? 'done' : 'retry',
       reason: registeredCount ? 'registered' : reason, registeredCount, lastFailure: outcome.lastFailure,
-      stage: outcome.stage, elapsedMs: outcome.elapsedMs };
+      stage: outcome.stage, elapsedMs: outcome.elapsedMs,
+      ...(outcome.verifiedGeneration === undefined ? {} : { verifiedGeneration: outcome.verifiedGeneration }) };
     if (reason === 'bridge-read-failed' && !outcome.lastFailure) {
       return { status: 'retry', reason, registeredCount: 0, lastFailure: 'unknown-error',
-        stage: outcome.stage, elapsedMs: outcome.elapsedMs };
+        stage: outcome.stage, elapsedMs: outcome.elapsedMs,
+        ...(outcome.verifiedGeneration === undefined ? {} : { verifiedGeneration: outcome.verifiedGeneration }) };
     }
     return { status: 'done', reason, registeredCount: 0, lastFailure: outcome.lastFailure,
-      stage: outcome.stage, elapsedMs: outcome.elapsedMs };
+      stage: outcome.stage, elapsedMs: outcome.elapsedMs,
+      ...(outcome.verifiedGeneration === undefined ? {} : { verifiedGeneration: outcome.verifiedGeneration }) };
   }
 
   private emptyStatus(targetId: string, connectionId: string | null, conversationId: string,

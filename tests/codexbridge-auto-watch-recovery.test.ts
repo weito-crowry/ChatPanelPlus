@@ -11,6 +11,7 @@ import {
   AUTO_WATCH_JOB_TOMBSTONE_TTL_MS,
   byteLength,
   CodexBridgeAutoWatchCompletionJobs,
+  createAutoWatchCompletionJob,
   readAutoWatchCompletionJobs,
   type AutoWatchCompletionJob,
   type AutoWatchCompletionJobInput,
@@ -52,8 +53,10 @@ function input(now: number, threadIds: readonly string[] = [THREAD_A]): AutoWatc
 }
 
 function harness(options: Readonly<{
-  processCandidate?: (job: AutoWatchCompletionJob, candidate: AutoWatchCompletionJob['candidates'][number]) => Promise<AutoWatchJobCandidateResult>;
+  processCandidate?: (job: AutoWatchCompletionJob, candidate: AutoWatchCompletionJob['candidates'][number],
+    allowGenerationRebase: boolean, onGenerationVerified: (generation: number) => void) => Promise<AutoWatchJobCandidateResult>;
   resolveOwnerTab?: (job: AutoWatchCompletionJob) => Promise<AutoWatchOwnerResolution>;
+  processEpoch?: string;
   now?: () => number;
   failSet?: boolean;
   storage?: MemoryStorage;
@@ -72,9 +75,11 @@ function harness(options: Readonly<{
     storage, alarms, withStorage,
     async withTarget(_job, operation) { return operation(); },
     async resolveOwnerTab(job) { return options.resolveOwnerTab ? options.resolveOwnerTab(job) : job.ownerTabId; },
-    async processCandidate(job, candidate) {
-      return options.processCandidate?.(job, candidate) ?? { status: 'done', reason: 'registered', registeredCount: 1 };
+    async processCandidate(job, candidate, _ownerTabId, allowGenerationRebase, onGenerationVerified) {
+      return options.processCandidate?.(job, candidate, allowGenerationRebase, onGenerationVerified)
+        ?? { status: 'done', reason: 'registered', registeredCount: 1 };
     },
+    ...(options.processEpoch === undefined ? {} : { processEpoch: options.processEpoch }),
     ...(options.now ? { now: options.now } : {}), setTimer: () => 0 as unknown as ReturnType<typeof setTimeout>,
     clearTimer: () => {},
   });
@@ -289,6 +294,43 @@ test('worker restore resets an in-flight marker and same-owner watch is recovere
   void abandoned;
 });
 
+test('prior worker epoch safely rebases generation for restored pending and running jobs', async () => {
+  for (const priorStatus of ['pending', 'running'] as const) {
+    let now = priorStatus === 'pending' ? 95_000 : 96_000;
+    const storage = new MemoryStorage();
+    const priorJob = createAutoWatchCompletionJob(input(now, [THREAD_A, THREAD_B]), now, 'worker-old');
+    assert.ok(priorJob);
+    storage.value = { version: 1, jobs: [{ ...priorJob, status: priorStatus,
+      candidates: priorJob.candidates.map((candidate, index) => index === 0 && priorStatus === 'running'
+        ? { ...candidate, state: 'running' as const } : candidate) }], tombstones: [] };
+    const calls: Array<Readonly<{ threadId: string; generation: number; allowRebase: boolean }>> = [];
+    const h = harness({ now: () => now, storage, processEpoch: 'worker-new', processCandidate: async (job, candidate, allowRebase) => {
+      calls.push({ threadId: candidate.threadId, generation: job.generation, allowRebase });
+      if (candidate.threadId === THREAD_A && calls.filter((call) => call.threadId === THREAD_A).length === 1) {
+        return { status: 'retry', reason: 'bridge-read-failed', registeredCount: 0,
+          lastFailure: 'timeout', verifiedGeneration: 1 };
+      }
+      return { status: 'done', reason: 'registered', registeredCount: 1 };
+    } });
+    await h.manager.restore();
+    let state = await stateOf(storage);
+    assert.equal(state.jobs[0]?.status, 'retry_wait');
+    assert.equal(state.jobs[0]?.generation, 1);
+    assert.equal(state.jobs[0]?.processEpoch, 'worker-new');
+    assert.deepEqual(calls, [
+      { threadId: THREAD_A, generation: 3, allowRebase: true },
+      { threadId: THREAD_B, generation: 1, allowRebase: false },
+    ]);
+
+    now = state.jobs[0]!.nextRetryAt!;
+    await h.manager.onAlarm();
+    state = await stateOf(storage);
+    assert.equal(state.jobs.length, 0);
+    assert.equal(state.tombstones[0]?.status, 'complete');
+    assert.deepEqual(calls[2], { threadId: THREAD_A, generation: 1, allowRebase: false });
+  }
+});
+
 test('保存失敗後は期限内のbackoff alarmでrunningジョブを再実行する', async () => {
   let now = 100_000;
   let processCount = 0;
@@ -313,6 +355,40 @@ test('保存失敗後は期限内のbackoff alarmでrunningジョブを再実行
   assert.equal(processCount, 2);
   assert.equal(final.jobs.length, 0);
   assert.equal(final.tombstones[0]?.registeredCount, 1);
+});
+
+test('generation verification is kept in memory when its first job write fails, so same-worker retries stay strict', async () => {
+  let now = 105_000;
+  const storage = new MemoryStorage();
+  const priorJob = createAutoWatchCompletionJob(input(now), now, 'worker-old');
+  assert.ok(priorJob);
+  storage.value = { version: 1, jobs: [{ ...priorJob, status: 'running',
+    candidates: priorJob.candidates.map((candidate) => ({ ...candidate, state: 'running' as const })) }], tombstones: [] };
+  const observed: Array<Readonly<{ generation: number; allowRebase: boolean }>> = [];
+  const h = harness({ now: () => now, storage, processEpoch: 'worker-new', processCandidate: async (job, _candidate, allowRebase, verified) => {
+    observed.push({ generation: job.generation, allowRebase });
+    if (observed.length === 1) {
+      verified(1);
+      storage.failSet = true;
+      return { status: 'retry', reason: 'bridge-read-failed', registeredCount: 0,
+        lastFailure: 'timeout', verifiedGeneration: 1 };
+    }
+    return { status: 'done', reason: 'registered', registeredCount: 1 };
+  } });
+  await h.manager.restore();
+  assert.deepEqual(observed, [{ generation: 3, allowRebase: true }]);
+  assert.equal((await stateOf(storage)).jobs[0]?.status, 'running');
+  const retryAt = h.alarms.values.get(CODEX_BRIDGE_AUTO_WATCH_COMPLETION_ALARM);
+  assert.equal(retryAt, now + AUTO_WATCH_JOB_RETRY_DELAYS_MS[0]);
+
+  storage.failSet = false;
+  now = retryAt!;
+  await h.manager.onAlarm();
+  assert.deepEqual(observed, [
+    { generation: 3, allowRebase: true },
+    { generation: 1, allowRebase: false },
+  ]);
+  assert.equal((await stateOf(storage)).tombstones[0]?.status, 'complete');
 });
 
 test('exact-turn cancellation tombstones the job and prevents its next alarm retry', async () => {

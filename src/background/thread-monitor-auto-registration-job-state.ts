@@ -30,6 +30,7 @@ export type AutoWatchJobCandidate = Readonly<{
 }>;
 export type AutoWatchCompletionJob = Readonly<{
   version: 1;
+  processEpoch: string;
   dedupeKey: string;
   targetId: string;
   connectionId: string;
@@ -86,6 +87,7 @@ export type AutoWatchJobCandidateResult = Readonly<{
   status: 'done' | 'retry';
   reason: CodexBridgeAutoWatchRegistrationReason;
   registeredCount: 0 | 1;
+  verifiedGeneration?: number;
   lastFailure?: string | null;
   stage?: CodexBridgeAutoWatchRegistrationStage;
   elapsedMs?: number;
@@ -97,13 +99,15 @@ export type AutoWatchCompletionJobDependencies = Readonly<{
   withStorage<T>(operation: () => Promise<T>): Promise<T>;
   withTarget<T>(job: AutoWatchCompletionJob, operation: () => Promise<T>): Promise<T>;
   resolveOwnerTab(job: AutoWatchCompletionJob): Promise<AutoWatchOwnerResolution>;
-  processCandidate(job: AutoWatchCompletionJob, candidate: AutoWatchJobCandidate, ownerTabId: number): Promise<AutoWatchJobCandidateResult>;
+  processCandidate(job: AutoWatchCompletionJob, candidate: AutoWatchJobCandidate, ownerTabId: number,
+    allowGenerationRebase: boolean, onGenerationVerified: (generation: number) => void): Promise<AutoWatchJobCandidateResult>;
+  processEpoch?: string;
   now?: () => number;
   setTimer?: (callback: () => void, milliseconds: number) => ReturnType<typeof setTimeout>;
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 }>;
 
-const JOB_KEYS = ['version', 'dedupeKey', 'targetId', 'connectionId', 'generation', 'ownerTabId', 'ownerConversationId',
+const JOB_KEYS = ['version', 'processEpoch', 'dedupeKey', 'targetId', 'connectionId', 'generation', 'ownerTabId', 'ownerConversationId',
   'conversationId', 'turnKey', 'assistantMessageId', 'correlationId', 'detectedAt', 'createdAt', 'expiresAt', 'attempt',
   'nextRetryAt', 'lastFailure', 'lastStage', 'lastStageElapsedMs', 'status', 'candidates'] as const;
 const CANDIDATE_KEYS = ['threadId', 'turnId', 'state', 'reason', 'registeredCount', 'recoveredAttempt'] as const;
@@ -128,7 +132,9 @@ function readCandidate(value: unknown): AutoWatchJobCandidate | null {
 }
 
 function readJob(value: unknown): AutoWatchCompletionJob | null {
-  if (!isRecord(value) || !exactKeys(value, JOB_KEYS) || value.version !== 1 || typeof value.dedupeKey !== 'string'
+  if (!isRecord(value) || !exactKeys(value, JOB_KEYS) || value.version !== 1
+    || typeof value.processEpoch !== 'string' || !/^[\w-]{1,96}$/.test(value.processEpoch)
+    || typeof value.dedupeKey !== 'string'
     || value.dedupeKey.length > 4096 || !isCodexBridgeWatchIdentifier(value.targetId) || value.targetId.length > 512
     || !isCodexBridgeWatchIdentifier(value.connectionId) || value.connectionId.length > 96
     || !Number.isSafeInteger(value.generation) || (value.generation as number) < 0
@@ -192,12 +198,14 @@ export function completionDedupeKey(input: Pick<AutoWatchCompletionJobInput,
   return [input.targetId, input.connectionId, input.ownerConversationId, input.turnKey, input.assistantMessageId].join('\u0000');
 }
 
-export function createAutoWatchCompletionJob(input: AutoWatchCompletionJobInput, createdAt: number): AutoWatchCompletionJob | null {
+export function createAutoWatchCompletionJob(input: AutoWatchCompletionJobInput, createdAt: number,
+  processEpoch: string): AutoWatchCompletionJob | null {
   if (!isCodexBridgeWatchIdentifier(input.targetId) || input.targetId.length > 512
     || !isCodexBridgeWatchIdentifier(input.connectionId) || input.connectionId.length > 96
     || !Number.isSafeInteger(input.generation) || input.generation < 0 || !Number.isSafeInteger(input.ownerTabId) || input.ownerTabId < 0
     || !isConversationId(input.ownerConversationId) || input.conversationId !== input.ownerConversationId
     || !isCodexBridgeAutoWatchIdentity(input.turnKey) || !isCodexBridgeAutoWatchIdentity(input.assistantMessageId)
+    || typeof processEpoch !== 'string' || !/^[\w-]{1,96}$/.test(processEpoch)
     || typeof input.correlationId !== 'string' || !/^[\w-]{1,96}$/.test(input.correlationId)
     || !Number.isSafeInteger(input.detectedAt) || input.detectedAt > createdAt
     || createdAt >= input.detectedAt + CODEX_BRIDGE_AUTO_WATCH_COMPLETION_TTL_MS
@@ -210,7 +218,7 @@ export function createAutoWatchCompletionJob(input: AutoWatchCompletionJobInput,
     || new Set(input.expectedTurns.map(({ turnId }) => turnId)).size !== input.expectedTurns.length) return null;
   const expectedByThread = new Map(input.expectedTurns.map((turn) => [turn.threadId, turn.turnId]));
   const job: AutoWatchCompletionJob = {
-    version: 1, dedupeKey: completionDedupeKey(input), targetId: input.targetId, connectionId: input.connectionId,
+    version: 1, processEpoch, dedupeKey: completionDedupeKey(input), targetId: input.targetId, connectionId: input.connectionId,
     generation: input.generation, ownerTabId: input.ownerTabId, ownerConversationId: input.ownerConversationId,
     conversationId: input.conversationId, turnKey: input.turnKey, assistantMessageId: input.assistantMessageId,
     correlationId: input.correlationId, detectedAt: input.detectedAt, createdAt,
