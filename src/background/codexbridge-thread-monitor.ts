@@ -12,11 +12,13 @@ import {
   CODEX_BRIDGE_WATCH_LIST,
   CODEX_BRIDGE_WATCH_READ,
   CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER,
+  CODEX_BRIDGE_WATCH_MARK_REFLECTED,
   CODEX_BRIDGE_WATCH_START,
   CODEX_BRIDGE_WATCH_STOP,
   isCodexBridgeAutoWatchIdentity,
   isCodexBridgeAutoWatchExpectedTurns,
   isCodexBridgeWatchIdentifier,
+  isCodexBridgeWatchReflectedMessage,
   type CodexBridgeWatchListData,
   type CodexBridgeWatchMessage,
   type CodexBridgeWatchResponse,
@@ -42,6 +44,11 @@ import {
   type CodexBridgeTerminalEventSavedHandler,
 } from './thread-monitor.ts';
 import type { CodexBridgeThreadMonitorStorage } from './thread-monitor-storage.ts';
+import {
+  verifyWorkflowRootTerminal,
+  workflowTerminalMessage,
+  workflowTerminalProjection,
+} from './workflow-root-terminal.ts';
 
 type SenderLike = Readonly<{
   id?: string;
@@ -51,7 +58,8 @@ type SenderLike = Readonly<{
   tab?: { id?: number; url?: string };
 }>;
 type MonitorLike = Pick<CodexBridgeThreadMonitor, 'startWatch' | 'stopWatch' | 'list' | 'listEvents' | 'read' | 'readEvent'
-  | 'refreshForeground' | 'acknowledgeEvents' | 'clearEvents'>;
+  | 'refreshForeground' | 'acknowledgeEvents' | 'clearEvents'> & Partial<Pick<CodexBridgeThreadMonitor,
+    'readTerminalMessage' | 'saveTerminalMessage' | 'markTerminalMessageReflected'>>;
 
 export type CodexBridgeThreadMonitorHandlerOptions = Readonly<{
   extensionId: string;
@@ -193,6 +201,7 @@ function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBrid
   if (value.type === CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER) {
     return keys.length === 2 && isCodexBridgeWatchIdentifier(value.eventId) && value.eventId.length <= 96;
   }
+  if (value.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED) return isCodexBridgeWatchReflectedMessage(value);
   if (value.type === CODEX_BRIDGE_WATCH_ACK_EVENTS || value.type === CODEX_BRIDGE_WATCH_CLEAR_EVENTS) {
     return keys.length === 3 && isConversationId(value.conversationId) && Array.isArray(value.eventIds)
       && value.eventIds.length > 0 && value.eventIds.length <= CODEX_BRIDGE_WATCH_ACK_EVENT_IDS_LIMIT
@@ -244,6 +253,7 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
     | CodexBridgeWatchResponse<CodexBridgeWatchSnapshot | null>
     | CodexBridgeWatchResponse<CodexBridgeWatchListData>
     | CodexBridgeWatchResponse<CodexBridgeFinalAnswerResult>
+    | CodexBridgeWatchResponse<Readonly<{ marked: boolean }>>
     | CodexBridgeWatchResponse<Readonly<{ acknowledged: boolean }>>
     | CodexBridgeWatchResponse<Readonly<{ cleared: boolean }>>
     | null
@@ -322,16 +332,42 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
         if (!access.connectionId || access.connectionId !== event.connectionId) {
           return { ok: true, data: { status: 'failed', reason: 'connection-changed' } };
         }
-        if (!access.readFinalAnswer) {
+        let result: CodexBridgeFinalAnswerResult;
+        if (event.taskKind === 'workflow_root') {
+          try {
+            let cached: string | null = null;
+            try { cached = await options.monitor.readTerminalMessage?.(event) ?? null; } catch { /* A missing cache falls back to Bridge status. */ }
+            if (cached !== null) {
+              result = { status: 'retrieved', text: cached, completeness: 'confirmed' };
+            } else if (!access.readStatus) {
+              result = { status: 'failed', reason: 'readonly-tool-unavailable' };
+            } else {
+              const status = await access.readStatus(event.targetId, event.threadId, 'manual');
+              const verified = verifyWorkflowRootTerminal(workflowTerminalProjection(status), event.threadId, event.turnId);
+              if (!verified || verified.status !== event.status || verified.workflowId !== event.workflowId
+                || verified.runId !== event.runId || verified.workflowLifecycle !== event.workflowLifecycle
+                || verified.businessStatus !== (event.businessStatus ?? null)
+                || verified.terminalEvidenceSource !== event.terminalEvidenceSource) {
+                result = { status: 'failed', reason: 'protocol-error' };
+              } else {
+                const text = workflowTerminalMessage(status, verified);
+                result = { status: 'retrieved', text, completeness: 'confirmed' };
+                try { await options.monitor.saveTerminalMessage?.(event, text); } catch { /* Retrieval remains usable if cache persistence fails. */ }
+              }
+            }
+          } catch (error) {
+            result = finalAnswerFailure(error);
+          }
+        } else if (!access.readFinalAnswer) {
           const reason = access.failure === 'permission-required' ? 'permission-required'
             : access.failure === 'settings-unavailable' ? 'settings-unavailable' : 'readonly-tool-unavailable';
-          return { ok: true, data: { status: 'failed', reason } };
-        }
-        let result: CodexBridgeFinalAnswerResult;
-        try {
-          result = await access.readFinalAnswer(event.targetId, event.threadId, event.turnId);
-        } catch (error) {
-          result = finalAnswerFailure(error);
+          result = { status: 'failed', reason };
+        } else {
+          try {
+            result = await access.readFinalAnswer(event.targetId, event.threadId, event.turnId);
+          } catch (error) {
+            result = finalAnswerFailure(error);
+          }
         }
         const [stillCurrent, stillSaved] = await Promise.all([
           options.resolveAccess().catch(() => ({ connectionId: null })), options.monitor.readEvent(event.eventId, identity.conversationId),
@@ -343,6 +379,13 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
           return { ok: true, data: { status: 'failed', reason: 'event-not-found' } };
         }
         return { ok: true, data: result };
+      }
+      if (message.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED) {
+        const event = await options.monitor.readEvent(message.eventId, identity.conversationId);
+        const marked = event && event.ownerConversationId === identity.conversationId
+          && event.taskKind === 'workflow_root' && options.monitor.markTerminalMessageReflected
+          ? await options.monitor.markTerminalMessageReflected(event) : false;
+        return { ok: true, data: { marked } };
       }
       if (message.type === CODEX_BRIDGE_WATCH_ACK_EVENTS) {
         if (message.conversationId !== identity.conversationId) return { ok: false, reason: 'invalid-request' };

@@ -3,6 +3,7 @@ import {
   type CodexBridgeTerminalHoldReason,
   type CodexBridgeWatchSnapshot,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
+import { isWorkflowRootTerminalCandidate, verifyWorkflowRootTerminal } from './workflow-root-terminal.ts';
 
 const TERMINAL_STATUSES = ['completed', 'failed', 'interrupted'] as const;
 
@@ -65,6 +66,13 @@ export function detectCodexBridgeTerminalStatus(
   previous: CodexBridgeWatchSnapshot,
   current: CodexBridgeWatchSnapshot,
 ): CodexBridgeTerminalStatus | null {
+  if (isWorkflowRootTerminalCandidate(current.workflowTerminal)) {
+    if (!isSameWatch(previous, current) || current.fetchOutcome !== 'ok'
+      || current.statusState === 'unknown' || current.statusState === 'not_loaded'
+      || current.statusState === 'estimated_running' || current.statusState === 'running' || current.statusState === 'in_progress'
+      || current.lastObservedTurnId === null || !hasConfirmedPostRegistrationTurn(current)) return null;
+    return verifyWorkflowRootTerminal(current.workflowTerminal ?? undefined, current.threadId, current.lastObservedTurnId)?.status ?? null;
+  }
   if (!isSameWatch(previous, current) || current.fetchOutcome !== 'ok'
     || current.statusState === 'unknown' || current.statusState === 'not_loaded'
     || current.statusState === 'estimated_running' || current.statusState === 'running' || current.statusState === 'in_progress'

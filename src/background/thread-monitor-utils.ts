@@ -3,6 +3,7 @@ import type {
   CodexBridgeWatchSnapshot,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import type { CodexBridgeThreadStatus } from '../shared/codexbridge-mcp-protocol.ts';
+import { workflowTerminalProjection } from './workflow-root-terminal.ts';
 
 export function mapMonitorError(error: unknown): CodexBridgeWatchFetchOutcome {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
@@ -48,5 +49,6 @@ export function statusEvidence(status: CodexBridgeThreadStatus): Omit<CodexBridg
     currentExecutionReason: status.currentExecution?.reason ?? null,
     currentExecutionTurnId: status.currentExecution?.turnId ?? null,
     needsAttention: status.needsAttention,
+    workflowTerminal: workflowTerminalProjection(status) ?? null,
   };
 }

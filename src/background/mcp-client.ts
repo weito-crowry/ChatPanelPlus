@@ -18,6 +18,7 @@ import {
   parseCodexBridgeFinalAnswer,
   parseCodexBridgeFinalAnswerResponse,
 } from './codexbridge-final-answer.ts';
+import { validateWorkflowRootStatusPayload } from './workflow-root-status-payload.ts';
 
 type InitializeResult = Readonly<{ protocolVersion?: unknown }>;
 type ToolsListResult = Readonly<{ tools?: unknown }>;
@@ -73,10 +74,23 @@ function readWorkflowAttributes(value: Record<string, unknown>): CodexBridgeWork
   const taskKind = boundedText(value.task_kind, 80);
   const parentWorkflowId = identifier(value.parent_workflow_id);
   const parentRunId = identifier(value.parent_run_id);
+  const workflowId = identifier(value.workflow_id);
+  const runId = identifier(value.run_id);
+  const workflowLifecycle = boundedText(value.workflow_lifecycle ?? value.lifecycle, 80);
+  const businessStatus = boundedText(value.business_status, 80);
+  const terminalEvidenceSource = boundedText(value.terminal_evidence_source, 80);
   return {
     ...(taskKind ? { taskKind } : {}),
     ...(parentWorkflowId ? { parentWorkflowId } : {}),
     ...(parentRunId ? { parentRunId } : {}),
+    ...(workflowId ? { workflowId } : {}),
+    ...(runId ? { runId } : {}),
+    ...(workflowLifecycle ? { workflowLifecycle } : {}),
+    ...(businessStatus ? { businessStatus } : {}),
+    ...(typeof value.terminal_verified === 'boolean' ? { terminalVerified: value.terminal_verified } : {}),
+    ...(terminalEvidenceSource ? { terminalEvidenceSource } : {}),
+    ...('needs_reconciliation' in value
+      ? { needsReconciliation: typeof value.needs_reconciliation === 'boolean' ? value.needs_reconciliation : true } : {}),
   };
 }
 
@@ -109,9 +123,12 @@ function readToolPayload(value: unknown): Record<string, unknown> {
 function readObservation(value: unknown): CodexBridgeObservation | null {
   if (value === undefined || value === null) return null;
   if (!isRecord(value)) throw new McpTransportError('protocol-error');
+  const threadId = value.thread_id === undefined || value.thread_id === null ? null : identifier(value.thread_id);
+  if (value.thread_id !== undefined && value.thread_id !== null && !threadId) throw new McpTransportError('protocol-error');
   const turnId = value.turn_id === undefined || value.turn_id === null ? null : identifier(value.turn_id);
   if (value.turn_id !== undefined && value.turn_id !== null && !turnId) throw new McpTransportError('protocol-error');
   return {
+    ...(value.thread_id !== undefined ? { threadId } : {}),
     turnId,
     state: boundedText(value.state, 80),
     evidence: boundedText(value.evidence, 80),
@@ -119,12 +136,15 @@ function readObservation(value: unknown): CodexBridgeObservation | null {
     observedAt: readTimestamp(value.observed_at),
     needsAttention: typeof value.needs_attention === 'boolean' ? value.needs_attention : null,
     ...readWorkflowAttributes(value),
+    ...(boundedText(value.status, 80) ? { workflowLifecycle: boundedText(value.status, 80)! } : {}),
   };
 }
 
 function readLastTurn(value: unknown): CodexBridgeLastTurn | null {
   if (value === undefined || value === null) return null;
   if (!isRecord(value)) throw new McpTransportError('protocol-error');
+  const threadId = value.thread_id === undefined || value.thread_id === null ? null : identifier(value.thread_id);
+  if (value.thread_id !== undefined && value.thread_id !== null && !threadId) throw new McpTransportError('protocol-error');
   const turnId = value.turn_id === undefined || value.turn_id === null ? null : identifier(value.turn_id);
   if (value.turn_id !== undefined && value.turn_id !== null && !turnId) throw new McpTransportError('protocol-error');
   const statuses = ['completed', 'failed', 'interrupted', 'in_progress', 'unknown'] as const;
@@ -132,6 +152,7 @@ function readLastTurn(value: unknown): CodexBridgeLastTurn | null {
     ? statuses.includes(value.status as typeof statuses[number]) ? value.status as typeof statuses[number] : 'unknown'
     : null;
   return {
+    ...(value.thread_id !== undefined ? { threadId } : {}),
     turnId,
     status,
     category: boundedText(value.category, 80),
@@ -203,16 +224,32 @@ function readStatus(value: unknown, targetId: string, threadId: string): CodexBr
   if (!['state', 'current_execution', 'last_turn', 'needs_attention'].some((key) => key in payload)) {
     throw new McpTransportError('protocol-error');
   }
+  if ((payload.target_id !== undefined && identifier(payload.target_id) !== targetId)
+    || (payload.thread_id !== undefined && identifier(payload.thread_id) !== threadId)) {
+    throw new McpTransportError('protocol-error');
+  }
+  validateWorkflowRootStatusPayload(payload, threadId);
   const lastTurn = readLastTurn(payload.last_turn);
   const currentExecution = linkLiveCodexBridgeExecutionTurn(readObservation(payload.current_execution), lastTurn);
   return {
     targetId,
     threadId,
+    ...(payload.thread_id !== undefined ? {
+      responseThreadId: payload.thread_id === null ? null : identifier(payload.thread_id),
+    } : {}),
+    ...(payload.turn_id !== undefined ? {
+      turnId: payload.turn_id === null ? null : identifier(payload.turn_id),
+    } : {}),
     state: boundedText(payload.state, 80),
+    ...(payload.evidence !== undefined ? { evidence: boundedText(payload.evidence, 80) } : {}),
+    ...(payload.latest_agent_message !== undefined ? {
+      latestAgentMessage: typeof payload.latest_agent_message === 'string' ? payload.latest_agent_message : null,
+    } : {}),
     currentExecution,
     lastTurn,
     needsAttention: typeof payload.needs_attention === 'boolean' ? payload.needs_attention : null,
     ...readWorkflowAttributes(payload),
+    ...(boundedText(payload.status, 80) ? { workflowLifecycle: boundedText(payload.status, 80)! } : {}),
   };
 }
 
