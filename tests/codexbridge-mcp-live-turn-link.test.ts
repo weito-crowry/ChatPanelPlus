@@ -52,3 +52,36 @@ test('Bridge live response without execution turn_id links its simultaneous in_p
   assert.equal(status.parentWorkflowId, 'status-workflow');
   assert.equal(status.parentRunId, 'status-run');
 });
+
+test('a prior Child last_turn does not populate the reused thread row task_kind', async () => {
+  const rpc = (id: number, result: unknown, sessionId?: string) => new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), {
+    status: 200, headers: { 'content-type': 'application/json', ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
+  });
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const id = payload.id as number;
+    if (payload.method === 'initialize') return rpc(id, { protocolVersion: '2025-03-26' }, 'reused-turn-session');
+    if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    if (payload.method === 'tools/list') return rpc(id, { tools: [
+      { name: 'codex_threads', inputSchema: { properties: { running_only: { type: 'boolean' } } } },
+    ] });
+    if (payload.method === 'tools/call') return rpc(id, { structuredContent: {
+      threads: [{
+        id: 'reused-thread', target_id: 'target-1',
+        current_execution: { turn_id: 'ordinary-turn', state: 'in_progress', evidence: 'live' },
+        last_turn: { turn_id: 'prior-child-turn', status: 'completed', task_kind: 'workflow_child' },
+      }],
+      next_cursor: null,
+    } });
+    return new Response(null, { status: 400 });
+  };
+  const client = new CodexBridgeMcpClient('http://127.0.0.1:18000/mcp', '', { fetchImpl });
+
+  const page = await client.readThreads('target-1', undefined, true);
+  const reused = page.threads[0]!;
+  assert.equal(reused.currentExecution?.turnId, 'ordinary-turn');
+  assert.equal(reused.currentExecution?.taskKind, undefined);
+  assert.equal(reused.taskKind, undefined);
+  assert.equal(reused.lastTurn?.turnId, 'prior-child-turn');
+  assert.equal(reused.lastTurn?.taskKind, 'workflow_child');
+});

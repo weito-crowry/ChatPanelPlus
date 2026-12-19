@@ -168,9 +168,10 @@ test('32-08 既存Child監視は自動登録判定で解除されず保持する
   assert.deepEqual((await h.monitor.list()).map(({ threadId }) => threadId), [childId]);
 });
 
-test('32-09 同じスレッドの通常Turnではcurrent_executionを優先し、古いChild属性を継承しない', async () => {
-  const reused = liveThread(reusedId, 'turn-current', { rowKind: 'workflow_child', executionKind: 'codex',
-    lastTurnKind: 'workflow_child', lastTurnId: 'turn-previous' });
+test('32-09 通常Turn再利用時はrow属性をChildにせず、古いChild last_turnを継承しない', async () => {
+  const reused = liveThread(reusedId, 'turn-current', { lastTurnKind: 'workflow_child', lastTurnId: 'turn-previous' });
+  assert.equal(reused.taskKind, undefined);
+  assert.equal(reused.currentExecution?.taskKind, undefined);
   const h = harness([reused]);
   await enable(h);
   assert.equal(await h.auto.registerCompletedAnswer(target.id, 'connection-A', owner.ownerTabId,
@@ -184,6 +185,23 @@ test('32-09 同じスレッドの通常Turnではcurrent_executionを優先し�
   await enable(legacy);
   assert.equal(await legacy.auto.registerCompletedAnswer(target.id, 'connection-A', owner.ownerTabId,
     owner.ownerConversationId, 'no-inheritance-turn', 'no-inheritance-message', ['missing-current-kind']), 1);
+});
+
+test('32-12 row直下の現在Turn Childはlast_turnが別Turnでも自動監視から除外する', async () => {
+  const rowOnlyChild = liveThread(childId, 'turn-current', {
+    rowKind: 'workflow_child', lastTurnKind: 'workflow_root', lastTurnId: 'turn-previous',
+  });
+  assert.equal(rowOnlyChild.currentExecution?.taskKind, undefined);
+  assert.equal(rowOnlyChild.taskKind, 'workflow_child');
+  assert.notEqual(rowOnlyChild.lastTurn?.turnId, rowOnlyChild.currentExecution?.turnId);
+  const h = harness([rowOnlyChild]);
+  await enable(h);
+
+  const found = await candidates(h);
+  assert.deepEqual(found, { ok: true, data: { connectionId: 'connection-A', threads: [] } });
+  const result = await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', owner.ownerTabId,
+    owner.ownerConversationId, 'row-child-turn', 'row-child-message', [childId]);
+  assert.deepEqual(result, { registeredCount: 0, outcomes: [{ reason: 'workflow-child-excluded', count: 1 }] });
 });
 
 test('32-10 一覧と手動操作ではChildを表示・監視できる', async () => {
