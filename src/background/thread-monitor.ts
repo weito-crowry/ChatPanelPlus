@@ -7,7 +7,6 @@ import {
   codexBridgeWatchKey,
   isCodexBridgeWatchIdentifier,
   type CodexBridgeNotificationReason,
-  type CodexBridgeNotificationState,
   type CodexBridgeTerminalEvent,
   type CodexBridgeFinalAnswerResult,
   type CodexBridgeWatchFetchOutcome,
@@ -18,10 +17,12 @@ import {
 import type { CodexBridgeTarget, CodexBridgeThreadPage, CodexBridgeThreadStatus } from '../shared/codexbridge-mcp-protocol.ts';
 import type { CodexBridgeRunningSnapshot, CodexBridgeReadPriority } from './codexbridge-read-service.ts';
 import { codexBridgeTerminalHoldReason, detectCodexBridgeTerminalStatus } from './thread-monitor-events.ts';
+import { verifyWorkflowRootTerminal, workflowTerminalMessage } from './workflow-root-terminal.ts';
 import { refreshMissingCodexBridgeWatches } from './thread-monitor-running-snapshot.ts';
 import { selectDueWatchPolls } from './thread-monitor-refresh.ts';
 import { CodexBridgeThreadMonitorStorage, type LocalStorageLike } from './thread-monitor-storage.ts';
 import { registerCodexBridgeWatchForGeneration } from './thread-monitor-registration.ts';
+import { notifyForTerminalEvent } from './thread-monitor-notification.ts';
 import { mapMonitorError as mapError, monitorTimestamp as timestamp, statusEvidence } from './thread-monitor-utils.ts';
 
 type AlarmLike = Readonly<{
@@ -119,6 +120,18 @@ export class CodexBridgeThreadMonitor {
   async readEvent(eventId: string, ownerConversationId?: string): Promise<CodexBridgeTerminalEvent | null> {
     const event = await this.storage.readEvent(eventId);
     return ownerConversationId === undefined || event?.ownerConversationId === ownerConversationId ? event : null;
+  }
+
+  readTerminalMessage(event: CodexBridgeTerminalEvent): Promise<string | null> {
+    return this.storage.readTerminalMessage(event);
+  }
+
+  saveTerminalMessage(event: CodexBridgeTerminalEvent, text: string): Promise<boolean> {
+    return this.storage.saveTerminalMessage(event, text);
+  }
+
+  markTerminalMessageReflected(event: CodexBridgeTerminalEvent): Promise<boolean> {
+    return this.storage.markTerminalMessageReflected(event);
   }
 
   rebindOwner(identity: Readonly<{ connectionId: string; targetId: string; conversationId: string }>,
@@ -353,10 +366,19 @@ export class CodexBridgeThreadMonitor {
         success.lastObservedTurnId!);
       const duplicate = events.some((record) => codexBridgeTerminalEventKey(record.connectionId, record.targetId,
         record.threadId, record.turnId) === eventKey);
+      const workflowTerminal = verifyWorkflowRootTerminal(success.workflowTerminal, success.threadId, success.lastObservedTurnId!);
       const created: CodexBridgeTerminalEvent | null = duplicate ? null : {
         eventId: this.createEventId(), watchId: success.watchId, connectionId: success.connectionId,
         targetId: success.targetId, threadId: success.threadId, turnId: success.lastObservedTurnId!,
         status: terminalStatus, detectedAt: timestamp(now) ?? new Date(now).toISOString(),
+        ...(workflowTerminal ? {
+          taskKind: workflowTerminal.taskKind,
+          workflowId: workflowTerminal.workflowId,
+          runId: workflowTerminal.runId,
+          workflowLifecycle: workflowTerminal.workflowLifecycle,
+          businessStatus: workflowTerminal.businessStatus,
+          terminalEvidenceSource: workflowTerminal.terminalEvidenceSource,
+        } : {}),
         notificationState: 'pending', notificationReason: null,
         ownerDeliveryState: success.ownerConversationId ? 'pending' : 'skipped',
         ...(success.ownerTabId !== undefined && success.ownerConversationId !== undefined
@@ -381,7 +403,14 @@ export class CodexBridgeThreadMonitor {
       }
     }
     if (result.event) {
-      const tasks = [this.notifyForEvent(result.event)];
+      if (result.event.taskKind === 'workflow_root') {
+        try {
+          const verified = verifyWorkflowRootTerminal(statusEvidence(status).workflowTerminal ?? undefined,
+            result.event.threadId, result.event.turnId);
+          if (verified) await this.storage.saveTerminalMessage(result.event, workflowTerminalMessage(status, verified));
+        } catch { /* Message caching must not affect the saved terminal event or watch removal. */ }
+      }
+      const tasks = [notifyForTerminalEvent(this.storage, this.notification, result.event)];
       if (this.onTerminalEventSaved) tasks.push(Promise.resolve().then(() => this.onTerminalEventSaved!(result.event!)));
       await Promise.allSettled(tasks);
     }
@@ -404,54 +433,6 @@ export class CodexBridgeThreadMonitor {
       };
       return { items: next, events, result: undefined };
     });
-  }
-
-  private async notifyForEvent(event: CodexBridgeTerminalEvent): Promise<void> {
-    const latestEvent = await this.storage.readEvent(event.eventId) ?? event;
-    let preparation: CodexBridgeNotificationPreparation;
-    try {
-      preparation = this.notification
-        ? await this.notification.prepare(latestEvent)
-        : { state: 'failed', reason: 'settings-unavailable' };
-    } catch {
-      await this.updateNotification(event.eventId, 'failed', 'settings-unavailable');
-      return;
-    }
-    if (preparation.state !== 'ready') {
-      await this.updateNotification(event.eventId, preparation.state, preparation.reason);
-      return;
-    }
-    const reserved = await this.updateNotification(event.eventId, 'requested', null, true);
-    if (!reserved) return;
-    try {
-      const result = await preparation.play();
-      const suppressed = !result.ok && (result.reason === 'muted' || result.reason === 'owner-unavailable');
-      await this.updateNotification(event.eventId, result.ok ? 'played' : suppressed ? 'skipped' : 'failed',
-        result.ok ? result.reason ?? null : result.reason);
-    } catch {
-      await this.updateNotification(event.eventId, 'failed', 'playback-failed');
-    }
-  }
-
-  private async updateNotification(
-    eventId: string,
-    state: CodexBridgeNotificationState,
-    reason: CodexBridgeNotificationReason | null,
-    reservePending = false,
-  ): Promise<boolean> {
-    try {
-      return await this.storage.mutate((items, events) => {
-        const index = events.findIndex((event) => event.eventId === eventId);
-        if (index < 0 || (reservePending && events[index]!.notificationState !== 'pending')) {
-          return { items, events, result: false };
-        }
-        const next = [...events];
-        next[index] = { ...events[index]!, notificationState: state, notificationReason: reason };
-        return { items, events: next, result: true };
-      });
-    } catch {
-      return false;
-    }
   }
 
   private syncAlarm(items?: readonly CodexBridgeWatchSnapshot[]): Promise<void> {

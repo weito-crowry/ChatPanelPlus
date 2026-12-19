@@ -159,6 +159,13 @@ export type CodexBridgeWorkflowAttributes = Readonly<{
   taskKind?: string;
   parentWorkflowId?: string;
   parentRunId?: string;
+  workflowId?: string;
+  runId?: string;
+  workflowLifecycle?: string;
+  businessStatus?: string;
+  terminalVerified?: boolean;
+  terminalEvidenceSource?: string;
+  needsReconciliation?: boolean;
 }>;
 
 export type CodexBridgeObservation = CodexBridgeWorkflowAttributes & Readonly<{
@@ -200,7 +207,10 @@ export type CodexBridgeThreadPage = Readonly<{
 export type CodexBridgeThreadStatus = CodexBridgeWorkflowAttributes & Readonly<{
   targetId: string;
   threadId: string;
+  turnId?: string | null;
   state: string | null;
+  evidence?: string | null;
+  latestAgentMessage?: string | null;
   currentExecution: CodexBridgeObservation | null;
   lastTurn: CodexBridgeLastTurn | null;
   needsAttention: boolean | null;

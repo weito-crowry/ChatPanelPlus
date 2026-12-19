@@ -37,6 +37,7 @@ import {
   CODEX_BRIDGE_WATCH_LIST,
   CODEX_BRIDGE_WATCH_READ,
   CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER,
+  CODEX_BRIDGE_WATCH_MARK_REFLECTED,
   CODEX_BRIDGE_WATCH_START,
   CODEX_BRIDGE_WATCH_STOP,
 } from './shared/codexbridge-thread-monitor-protocol.ts';
@@ -83,7 +84,8 @@ function isCodexBridgeWatchMessage(message: unknown): boolean {
       || message.type === CODEX_BRIDGE_AUTO_WATCH_GET || message.type === CODEX_BRIDGE_AUTO_WATCH_SET
       || message.type === CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES
       || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED
-      || message.type === CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER);
+      || message.type === CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER
+      || message.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED);
 }
 
 const handleCodexWorkModeMessage = createCodexWorkModeMessageHandler(

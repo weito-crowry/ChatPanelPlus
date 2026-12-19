@@ -3,6 +3,10 @@ import { parseCodexBridgeMcpEndpoint } from './codexbridge-mcp-protocol.ts';
 import { isConversationId } from './conversation-route.ts';
 
 export const CODEX_BRIDGE_THREAD_MONITOR_STORAGE_KEY = 'chatPanelPlus.codexBridgeThreadMonitor.v1';
+export const CODEX_BRIDGE_WORKFLOW_TERMINAL_CACHE_KEY = 'chatPanelPlus.codexBridgeWorkflowTerminalCache.v1';
+export const CODEX_BRIDGE_WORKFLOW_TERMINAL_CACHE_MAX_BYTES = 1024 * 1024;
+export const CODEX_BRIDGE_WORKFLOW_ROOT_THREAD_PREFIX = 'codexbridge-workflow-run:v1:';
+export const CODEX_BRIDGE_WORKFLOW_ROOT_TURN_PREFIX = 'codexbridge-workflow-turn:v1:';
 export const CODEX_BRIDGE_THREAD_MONITOR_ALARM = 'chatPanelPlus.codexBridgeThreadMonitor.poll';
 export const CODEX_BRIDGE_THREAD_MONITOR_MINUTES = 0.5;
 export const CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY = 'chatPanelPlus.codexBridgeAutoWatch.v1';
@@ -21,6 +25,7 @@ export const CODEX_BRIDGE_WATCH_LIST = 'CODEX_BRIDGE_WATCH_LIST' as const;
 export const CODEX_BRIDGE_WATCH_READ = 'CODEX_BRIDGE_WATCH_READ' as const;
 export const CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH = 'CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH' as const;
 export const CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER = 'CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER' as const;
+export const CODEX_BRIDGE_WATCH_MARK_REFLECTED = 'CODEX_BRIDGE_WATCH_MARK_REFLECTED' as const;
 export const CODEX_BRIDGE_TERMINAL_EVENT_SAVED = 'CODEX_BRIDGE_TERMINAL_EVENT_SAVED' as const;
 export const CODEX_BRIDGE_WATCH_ACK_EVENTS = 'CODEX_BRIDGE_WATCH_ACK_EVENTS' as const;
 export const CODEX_BRIDGE_WATCH_CLEAR_EVENTS = 'CODEX_BRIDGE_WATCH_CLEAR_EVENTS' as const;
@@ -51,6 +56,12 @@ export type CodexBridgeTerminalEvent = Readonly<{
   threadId: string;
   turnId: string;
   status: CodexBridgeTerminalStatus;
+  taskKind?: string;
+  workflowId?: string;
+  runId?: string;
+  workflowLifecycle?: string;
+  businessStatus?: string | null;
+  terminalEvidenceSource?: string;
   detectedAt: string;
   notificationState: CodexBridgeNotificationState;
   notificationReason: CodexBridgeNotificationReason | null;
@@ -60,6 +71,26 @@ export type CodexBridgeTerminalEvent = Readonly<{
   ownerMuteRevision?: number;
   ownerDeliveryState?: CodexBridgeOwnerDeliveryState;
   acknowledgedAt?: string | null;
+}>;
+
+export type CodexBridgeWorkflowTerminalRecord = Readonly<{
+  taskKind: string | null;
+  workflowId: string | null;
+  runId: string | null;
+  turnId: string | null;
+  workflowLifecycle: string | null;
+  businessStatus: string | null;
+  terminalVerified: boolean | null;
+  terminalEvidenceSource: string | null;
+  needsReconciliation: boolean | null;
+  evidence: string | null;
+  state: string | null;
+}>;
+
+export type CodexBridgeWorkflowTerminalProjection = Readonly<{
+  response: CodexBridgeWorkflowTerminalRecord;
+  currentExecution: CodexBridgeWorkflowTerminalRecord | null;
+  lastTurn: CodexBridgeWorkflowTerminalRecord | null;
 }>;
 
 export type CodexBridgeFinalAnswerResult =
@@ -162,6 +193,7 @@ export type CodexBridgeWatchSnapshot = Readonly<{
   currentExecutionEvidence: string | null;
   currentExecutionReason?: string | null;
   currentExecutionTurnId: string | null;
+  workflowTerminal?: CodexBridgeWorkflowTerminalProjection | null;
   terminalHoldReason?: CodexBridgeTerminalHoldReason | null;
   needsAttention: boolean | null;
   turnChange: CodexBridgeWatchTurnChange;
@@ -183,6 +215,7 @@ export type CodexBridgeWatchMessage =
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_READ; connectionId: string; targetId: string; threadId: string }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER; eventId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_MARK_REFLECTED; eventId: string }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_ACK_EVENTS; conversationId: string; eventIds: readonly string[] }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_CLEAR_EVENTS; conversationId: string; eventIds: readonly string[] }>;
 
@@ -272,7 +305,16 @@ export function isCodexBridgeTerminalEvent(value: unknown): value is CodexBridge
     || (typeof event.acknowledgedAt === 'string' && event.acknowledgedAt.length <= 40);
   const validOwnerDelivery = !('ownerDeliveryState' in event)
     || ['pending', 'requested', 'delivered', 'skipped'].includes(String(event.ownerDeliveryState));
-  return validOwner && validAcknowledgement && validOwnerDelivery
+  const hasWorkflowTerminal = ['taskKind', 'workflowId', 'runId', 'workflowLifecycle', 'businessStatus',
+    'terminalEvidenceSource'].some((key) => key in event);
+  const validWorkflowTerminal = !hasWorkflowTerminal || (event.taskKind === 'workflow_root'
+    && isWorkflowId(event.workflowId) && isWorkflowRunId(event.runId)
+    && event.threadId === `${CODEX_BRIDGE_WORKFLOW_ROOT_THREAD_PREFIX}${event.workflowId}`
+    && event.turnId === `${CODEX_BRIDGE_WORKFLOW_ROOT_TURN_PREFIX}${event.runId}`
+    && isWorkflowLifecycle(event.workflowLifecycle)
+    && (event.businessStatus === null || isBoundedIdentifier(event.businessStatus, 80))
+    && event.terminalEvidenceSource === 'persisted_workflow_run');
+  return validOwner && validAcknowledgement && validOwnerDelivery && validWorkflowTerminal
     && typeof event.eventId === 'string' && event.eventId.length > 0 && event.eventId.length <= 96
     && typeof event.watchId === 'string' && event.watchId.length > 0 && event.watchId.length <= 96
     && isCodexBridgeWatchIdentifier(event.connectionId) && event.connectionId.length <= 96
@@ -284,6 +326,57 @@ export function isCodexBridgeTerminalEvent(value: unknown): value is CodexBridge
     && (event.notificationReason === null || ['disabled', 'volume-zero', 'settings-unavailable',
       'output-device-unavailable', 'device-unavailable', 'permission-denied', 'sink-failed', 'playback-failed', 'muted', 'owner-unavailable', 'partial-output']
       .includes(String(event.notificationReason)));
+}
+
+function isBoundedIdentifier(value: unknown, maximum: number): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= maximum
+    && value.trim() === value
+    && !Array.from(value).some((character) => {
+      const code = character.codePointAt(0) ?? 0;
+      return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+    });
+}
+
+export function isWorkflowId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
+}
+
+export function isWorkflowRunId(value: unknown): value is string {
+  return typeof value === 'string' && /^run-[0-9a-f]{32}$/.test(value);
+}
+
+export function isWorkflowLifecycle(value: unknown): value is string {
+  return typeof value === 'string' && ['succeeded', 'completed', 'failed', 'interrupted', 'timed_out'].includes(value);
+}
+
+function isWorkflowTerminalRecord(value: unknown): value is CodexBridgeWorkflowTerminalRecord {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const nullableField = (key: string, maximum: number): boolean => record[key] === null
+    || isBoundedIdentifier(record[key], maximum);
+  return nullableField('taskKind', 80) && nullableField('workflowId', 512) && nullableField('runId', 512)
+    && nullableField('turnId', 512) && nullableField('workflowLifecycle', 80)
+    && nullableField('businessStatus', 80) && (record.terminalVerified === null || typeof record.terminalVerified === 'boolean')
+    && (record.needsReconciliation === null || typeof record.needsReconciliation === 'boolean')
+    && nullableField('terminalEvidenceSource', 80) && nullableField('evidence', 80) && nullableField('state', 80);
+}
+
+export function isCodexBridgeWorkflowTerminalProjection(value: unknown): value is CodexBridgeWorkflowTerminalProjection {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const projection = value as Record<string, unknown>;
+  return isWorkflowTerminalRecord(projection.response)
+    && (projection.currentExecution === null || isWorkflowTerminalRecord(projection.currentExecution))
+    && (projection.lastTurn === null || isWorkflowTerminalRecord(projection.lastTurn));
+}
+
+export function isCodexBridgeWatchReflectedMessage(value: unknown): value is Readonly<{
+  type: typeof CODEX_BRIDGE_WATCH_MARK_REFLECTED;
+  eventId: string;
+}> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const message = value as Record<string, unknown>;
+  return Object.keys(message).length === 2 && message.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED
+    && isCodexBridgeWatchIdentifier(message.eventId) && message.eventId.length <= 96;
 }
 
 export function isCodexBridgeWatchIdentifier(value: unknown): value is string {

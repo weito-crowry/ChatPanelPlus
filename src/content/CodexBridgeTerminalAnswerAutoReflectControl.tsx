@@ -4,6 +4,7 @@ import { createChromeConversationPanelStateRepository, type ConversationPanelSta
 import { createChromeSettingsRepository, type SettingsRepository } from '../shared/settings-repository.ts';
 import {
   CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER,
+  CODEX_BRIDGE_WATCH_MARK_REFLECTED,
   isCodexBridgeTerminalEventSavedMessage,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { appendTextAtEnd } from './editor/append-text.ts';
@@ -101,7 +102,12 @@ export function CodexBridgeTerminalAnswerAutoReflectControl({ conversationId }: 
       },
       appendAnswer(text) { return appendTextAtEnd(text, getBrowserEditorEnvironment()); },
       wait: (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds)),
-      onResult(_eventId, result) { setStatus(resultLabel(result)); },
+      onResult(eventId, result) {
+        setStatus(resultLabel(result));
+        if (result.status === 'reflected') {
+          void chrome.runtime.sendMessage({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId }).catch(() => {});
+        }
+      },
     });
     const onMessage = (value: unknown) => {
       if (!isCodexBridgeTerminalEventSavedMessage(value)) return;

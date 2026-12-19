@@ -40,3 +40,8 @@ test('自動反映は追記adapterだけを使い、送信・Enter・clipboard�
   assert.doesNotMatch(control + pipeline + adapter, /insertAtCaret|navigator\.clipboard|\.click\(|key(?:down|up)|send button/i);
   assert.match(control, /送信はしていません/);
 });
+
+test('本文キャッシュを反映済みにする要求は追記成功後だけ送る', async () => {
+  const control = await readFile(new URL('CodexBridgeTerminalAnswerAutoReflectControl.tsx', root), 'utf8');
+  assert.match(control, /if \(result\.status === 'reflected'\)[\s\S]*?CODEX_BRIDGE_WATCH_MARK_REFLECTED/);
+});

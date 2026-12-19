@@ -4,6 +4,7 @@ import {
   codexBridgeTerminalEventKey,
   codexBridgeWatchKey,
   isCodexBridgeTerminalEvent,
+  isCodexBridgeWorkflowTerminalProjection,
   isCodexBridgeWatchFetchOutcome,
   isCodexBridgeWatchIdentifier,
   type CodexBridgeTerminalEvent,
@@ -12,6 +13,7 @@ import {
   type CodexBridgeWatchOwnerMute,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { isConversationId } from '../shared/conversation-route.ts';
+import { CodexBridgeWorkflowTerminalCache } from './thread-monitor-terminal-cache.ts';
 
 export const CODEX_BRIDGE_THREAD_MONITOR_MAX_EVENTS = 128;
 
@@ -81,7 +83,10 @@ function readSnapshot(value: unknown): CodexBridgeWatchSnapshot | null {
     || !Number.isSafeInteger(value.nextPollAt) || (value.nextPollAt as number) < 0
     || !Number.isSafeInteger(value.failureCount) || (value.failureCount as number) < 0
     || (value.failureCount as number) > 8) return null;
-  return { ...value, baselineTurnKind, currentExecutionReason, terminalHoldReason } as unknown as CodexBridgeWatchSnapshot;
+  const { workflowTerminal: storedWorkflowTerminal, ...snapshot } = value;
+  const workflowTerminal = storedWorkflowTerminal === null ? null
+    : isCodexBridgeWorkflowTerminalProjection(storedWorkflowTerminal) ? storedWorkflowTerminal : null;
+  return { ...snapshot, baselineTurnKind, currentExecutionReason, terminalHoldReason, workflowTerminal } as unknown as CodexBridgeWatchSnapshot;
 }
 
 function readState(value: unknown): MonitorState {
@@ -111,12 +116,22 @@ function notificationStatePriority(state: CodexBridgeTerminalEvent['notification
   return { pending: 0, skipped: 1, failed: 2, requested: 3, played: 4 }[state];
 }
 
+function sameWorkflowTerminalEvent(left: CodexBridgeTerminalEvent, right: CodexBridgeTerminalEvent): boolean {
+  return left.eventId === right.eventId && left.connectionId === right.connectionId && left.targetId === right.targetId
+    && left.threadId === right.threadId && left.turnId === right.turnId && left.status === right.status
+    && left.taskKind === right.taskKind && left.workflowId === right.workflowId && left.runId === right.runId
+    && left.workflowLifecycle === right.workflowLifecycle && (left.businessStatus ?? null) === (right.businessStatus ?? null)
+    && left.terminalEvidenceSource === right.terminalEvidenceSource;
+}
+
 export class CodexBridgeThreadMonitorStorage {
   private readonly area: LocalStorageLike;
+  private readonly terminalCache: CodexBridgeWorkflowTerminalCache;
   private tail: Promise<void> = Promise.resolve();
 
   constructor(area: LocalStorageLike) {
     this.area = area;
+    this.terminalCache = new CodexBridgeWorkflowTerminalCache(area);
   }
 
   async listItems(): Promise<readonly CodexBridgeWatchSnapshot[]> {
@@ -129,6 +144,30 @@ export class CodexBridgeThreadMonitorStorage {
 
   async readEvent(eventId: string): Promise<CodexBridgeTerminalEvent | null> {
     return this.withStorage(async () => (await this.read()).events.find((event) => event.eventId === eventId) ?? null);
+  }
+
+  readTerminalMessage(event: CodexBridgeTerminalEvent): Promise<string | null> {
+    return this.withStorage(async () => {
+      const saved = (await this.read()).events.find((candidate) => candidate.eventId === event.eventId);
+      if (!saved || !sameWorkflowTerminalEvent(saved, event)) return null;
+      return this.terminalCache.read(saved);
+    });
+  }
+
+  saveTerminalMessage(event: CodexBridgeTerminalEvent, text: string): Promise<boolean> {
+    return this.withStorage(async () => {
+      const saved = (await this.read()).events.find((candidate) => candidate.eventId === event.eventId);
+      if (!saved || !sameWorkflowTerminalEvent(saved, event)) return false;
+      return this.terminalCache.save(saved, text);
+    });
+  }
+
+  markTerminalMessageReflected(event: CodexBridgeTerminalEvent): Promise<boolean> {
+    return this.withStorage(async () => {
+      const saved = (await this.read()).events.find((candidate) => candidate.eventId === event.eventId);
+      if (!saved || !sameWorkflowTerminalEvent(saved, event)) return false;
+      return this.terminalCache.markReflected(saved);
+    });
   }
 
   rebindOwner(
