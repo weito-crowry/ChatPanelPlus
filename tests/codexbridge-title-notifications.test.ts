@@ -109,15 +109,16 @@ test('Codex印が有効な間はサイトのSPA title更新に追従し、0件�
 });
 
 test('既存watch summaryから現在会話の正規件数をタイトル管理器へ渡す', async () => {
-  const [panel, stats, watch] = await Promise.all([
+  const [panel, stats, watch, watchRequest] = await Promise.all([
     read('../src/content/PanelView.tsx'), read('../src/content/ConversationStatistics.tsx'),
     read('../src/content/CodexBridgeWatchPanel.tsx'),
+    read('../src/content/codexbridge-watch-list-request.ts'),
   ]);
   assert.match(panel, /codexUnreadCount/);
   assert.match(stats, /setCodexUnreadNotifications\(/);
   assert.match(stats, /tabCompletionIndicator\.current = indicator;[\s\S]*?syncCodexUnreadTitle\(indicator, codexUnreadConversationId, codexUnreadCount\)/);
   assert.match(stats, /function syncCodexUnreadTitle\(/);
   assert.match(stats, /conversationIdFromPath\(window\.location\.pathname\)/);
-  assert.match(watch, /CODEX_BRIDGE_WATCH_LIST/);
+  assert.match(watchRequest, /CODEX_BRIDGE_WATCH_LIST/);
   assert.match(watch, /subscribeCodexBridgeWatchStorageChanges/);
 });

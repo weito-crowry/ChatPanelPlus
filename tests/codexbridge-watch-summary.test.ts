@@ -24,6 +24,7 @@ const event = (eventId: string, ownerConversationId: string, threadId: string, o
 const base = {
   conversationId: 'conversation-a', currentConnectionId: 'connection-a', listConversationId: 'conversation-a',
   listLoading: false, listFailure: null, listFailureConversationId: null, operationBusy: false, notificationError: null,
+  listSnapshotAt: null, retryStatus: 'idle' as const, retryRemainingSeconds: null, items: [], events: [],
 };
 
 test('同じowner-scoped watch snapshotから監視件数・通知thread単位の件数と詳細を作る', () => {
@@ -44,6 +45,15 @@ test('同じowner-scoped watch snapshotから監視件数・通知thread単位�
     ['thread-1', 2], ['thread-2', 1],
   ]);
   assert.equal(summary?.events.some(({ eventId }) => eventId === 'event-other'), false);
+});
+
+test('簡易サマリーの取得失敗は前回成功時刻と次回retry期限を示す', () => {
+  const failed = createCodexBridgeWatchSummary({ ...base, listFailure: 'timeout', listSnapshotAt: 1_000,
+    retryStatus: 'waiting_retry', retryRemainingSeconds: 5, listFailureConversationId: 'conversation-a' });
+  assert.equal(failed?.status, 'error');
+  assert.equal(failed?.lastSuccessAt, 1_000);
+  assert.match(failed?.error ?? '', /最終成功:/);
+  assert.match(failed?.error ?? '', /自動再試行まで残り5秒/);
 });
 
 test('未取得と空の正規snapshot、取得失敗を区別し会話切替時に旧詳細を返さない', () => {

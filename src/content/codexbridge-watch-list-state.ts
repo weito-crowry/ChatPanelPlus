@@ -1,6 +1,6 @@
 import type { CodexBridgeWatchListFailureReason } from './codexbridge-watch-response.ts';
 
-export type CodexBridgeWatchListFailure = CodexBridgeWatchListFailureReason | 'runtime-unavailable' | 'timeout';
+export type CodexBridgeWatchListFailure = CodexBridgeWatchListFailureReason;
 
 export function shouldRetainWatchListAfterFailure(reason: CodexBridgeWatchListFailure | null,
   snapshotConversationId: string | null, requestConversationId: string): boolean {

@@ -164,18 +164,24 @@ test('選択変更・A更新・明示再試行で旧エラーを整理し、disa
 });
 
 test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一覧として表示しない', async () => {
-  const [source, coordinator, response] = await Promise.all([
+  const [source, coordinator, response, request, retry] = await Promise.all([
     readFile(sourcePath, 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-list-coordinator.ts', import.meta.url)), 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-response.ts', import.meta.url)), 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-list-request.ts', import.meta.url)), 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/useCodexBridgeWatchListRetry.ts', import.meta.url)), 'utf8'),
   ]);
   assert.match(source, /new WatchListRequestCoordinator\(\)/);
   assert.match(source, /refreshList\('initial'\)/);
   assert.match(source, /refreshList\('foreground'\)/);
   assert.match(source, /refreshList\('storage'\)/);
-  assert.match(source, /sendWatchListRequestWithTimeout/);
-  assert.match(source, /coordinator\.finish\(token, succeeded\)/);
-  assert.match(source, /coordinator\.isCurrent\(token\)[\s\S]*?conversationIdFromPath\(window\.location\.pathname\) !== requestConversationId/);
+  assert.match(source, /requestCodexBridgeWatchList\(token\.kind/);
+  assert.match(source, /coordinator\.finish\(token, succeeded, failureReason\)/);
+  assert.match(source, /routeGenerationRef\.current !== token\.routeGeneration/);
+  assert.match(request, /kind === 'foreground' \|\| kind === 'manual'/);
+  assert.match(request, /sendWatchListRequestWithTimeout/);
+  assert.match(retry, /scheduleWatchListRetry/);
+  assert.match(retry, /window\.setInterval\(update, 1_000\)/);
   assert.match(source, /listConversationId !== ownerConversationId \|\| listLoading \|\| listFailure[\s\S]*?\|\| !currentConnectionId/);
   assert.match(source, /currentItems\.length === 0 && listIsCurrent && !listLoading && !listFailure/);
   assert.match(source, /listIsCurrent && !listFailure \? `\$\{currentItems\.length\}件` : '—'/);
@@ -183,10 +189,11 @@ test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一�
   assert.match(source, /shouldRetainWatchListAfterFailure\(reason, listConversationId, ownerConversationId\)/);
   assert.match(source, /setCurrentConnectionId\(null\); setListFailure\(reason\)/);
   assert.match(source, /listAvailable = Boolean\(listIsCurrent && !listLoading && !listFailure && currentConnectionId\)/);
-  assert.match(source, /type: kind === 'foreground' \|\| kind === 'manual'/);
   assert.match(source, /listSnapshotAt/);
   assert.match(coordinator, /CODEX_BRIDGE_WATCH_LIST_TIMEOUT_MS = 25_000/);
-  assert.match(coordinator, /this\.automaticPaused \|\| this\.active !== null/);
+  assert.match(coordinator, /this\.nextRetryAt !== null/);
+  assert.match(coordinator, /this\.retryAttempt \+= 1/);
+  assert.match(coordinator, /this\.active/);
   assert.match(response, /'sender-unverified' \| 'storage-error' \| 'invalid-response' \| 'timeout'/);
 });
 

@@ -1,7 +1,11 @@
-export type WatchListRequestKind = 'initial' | 'manual' | 'action' | 'foreground' | 'storage';
+import { isTerminalCodexBridgeWatchListFailure, type CodexBridgeWatchListFailureReason } from './codexbridge-watch-response.ts';
+import { watchListRetryDelayMs, type WatchListRetrySnapshot, type WatchListRetryStatus } from './codexbridge-watch-list-retry.ts';
+
+export type WatchListRequestKind = 'initial' | 'manual' | 'action' | 'foreground' | 'storage' | 'retry';
 export type WatchListRequestToken = Readonly<{
   generation: number;
   routeId: string;
+  routeGeneration: number;
   kind: WatchListRequestKind;
 }>;
 export type WatchListTimeoutScheduler = Readonly<{
@@ -12,55 +16,111 @@ export type WatchListSendResult<T> = Readonly<{ kind: 'response'; response: T }>
   Readonly<{ kind: 'timeout' }> | Readonly<{ kind: 'send-error' }>;
 
 export const CODEX_BRIDGE_WATCH_LIST_TIMEOUT_MS = 25_000;
-const AUTO_REQUESTS = new Set<WatchListRequestKind>(['foreground', 'storage']);
-const PRIORITY: Readonly<Record<WatchListRequestKind, number>> = {
-  foreground: 0, storage: 0, initial: 1, action: 2, manual: 3,
-};
+const AUTO_REQUESTS = new Set<WatchListRequestKind>(['foreground', 'storage', 'retry']);
 
 export class WatchListRequestCoordinator {
   private routeId: string | null = null;
+  private routeGeneration = 0;
   private generation = 0;
   private active: WatchListRequestToken | null = null;
-  private automaticPaused = false;
   private pendingStorageRefresh = false;
+  private retryAttempt = 0;
+  private nextRetryAt: number | null = null;
+  private failureReason: CodexBridgeWatchListFailureReason | null = null;
+  private terminalFailure = false;
+  private readonly now: () => number;
 
-  setRoute(routeId: string | null): void {
-    if (this.routeId === routeId) return;
+  constructor(now: () => number = Date.now) { this.now = now; }
+
+  setRoute(routeId: string | null, routeGeneration = 0): void {
+    if (this.routeId === routeId && this.routeGeneration === routeGeneration) return;
     this.routeId = routeId;
+    this.routeGeneration = routeGeneration;
     this.generation += 1;
     this.active = null;
-    this.automaticPaused = false;
     this.pendingStorageRefresh = false;
+    this.retryAttempt = 0;
+    this.nextRetryAt = null;
+    this.failureReason = null;
+    this.terminalFailure = false;
   }
 
-  begin(routeId: string, kind: WatchListRequestKind): WatchListRequestToken | null {
-    this.setRoute(routeId);
-    const automatic = AUTO_REQUESTS.has(kind);
-    if (kind === 'storage' && (this.automaticPaused || this.active !== null)) this.pendingStorageRefresh = true;
-    if (automatic && (this.automaticPaused || this.active !== null)) return null;
-    if (this.active && PRIORITY[kind] <= PRIORITY[this.active.kind]) return null;
-    if (!automatic) this.automaticPaused = false;
-    const token = Object.freeze({ generation: ++this.generation, routeId, kind });
+  begin(routeId: string, kind: WatchListRequestKind, routeGeneration = 0): WatchListRequestToken | null {
+    this.setRoute(routeId, routeGeneration);
+    if (this.terminalFailure && AUTO_REQUESTS.has(kind)) return null;
+    let requestKind = kind;
+    if (kind === 'manual') {
+      this.nextRetryAt = null;
+      this.terminalFailure = false;
+      this.failureReason = null;
+    } else if (kind === 'retry') {
+      if (this.nextRetryAt === null || this.now() < this.nextRetryAt) return null;
+      this.nextRetryAt = null;
+      this.pendingStorageRefresh = false;
+    } else if (AUTO_REQUESTS.has(kind) && this.nextRetryAt !== null) {
+      if (this.now() < this.nextRetryAt) {
+        if (kind === 'storage') this.pendingStorageRefresh = true;
+        return null;
+      }
+      requestKind = 'retry';
+      this.nextRetryAt = null;
+      this.pendingStorageRefresh = false;
+    } else if (kind === 'action' && (this.nextRetryAt !== null || this.terminalFailure)) {
+      return null;
+    }
+
+    if (this.active) {
+      if (kind === 'storage' || kind === 'action') this.pendingStorageRefresh = true;
+      return null;
+    }
+    const token = Object.freeze({ generation: ++this.generation, routeId, routeGeneration, kind: requestKind });
     this.active = token;
     return token;
   }
 
   isCurrent(token: WatchListRequestToken): boolean {
-    return this.active === token && this.routeId === token.routeId;
+    return this.active === token && this.routeId === token.routeId && this.routeGeneration === token.routeGeneration;
   }
 
-  finish(token: WatchListRequestToken, succeeded: boolean): boolean {
+  finish(token: WatchListRequestToken, succeeded: boolean,
+    failureReason: CodexBridgeWatchListFailureReason = 'invalid-response'): boolean {
     if (!this.isCurrent(token)) return false;
     this.active = null;
-    this.automaticPaused = !succeeded;
+    if (succeeded) {
+      this.retryAttempt = 0;
+      this.nextRetryAt = null;
+      this.failureReason = null;
+      this.terminalFailure = false;
+    } else {
+      this.failureReason = failureReason;
+      this.terminalFailure = isTerminalCodexBridgeWatchListFailure(failureReason);
+      if (this.terminalFailure) this.nextRetryAt = null;
+      else {
+        this.retryAttempt += 1;
+        this.nextRetryAt = this.now() + watchListRetryDelayMs(this.retryAttempt);
+      }
+    }
     return true;
   }
 
   takePendingStorageRefresh(): boolean {
-    if (!this.pendingStorageRefresh || this.active !== null || this.automaticPaused) return false;
+    if (!this.pendingStorageRefresh || this.active !== null || this.nextRetryAt !== null || this.terminalFailure) return false;
     this.pendingStorageRefresh = false;
     return true;
   }
+
+  getRetrySnapshot(): WatchListRetrySnapshot {
+    const status: WatchListRetryStatus = this.active ? 'in_flight' : this.terminalFailure ? 'terminal_failure'
+      : this.nextRetryAt !== null ? 'waiting_retry' : 'idle';
+    return { status, retryAttempt: this.retryAttempt, nextRetryAt: this.nextRetryAt,
+      failureReason: this.failureReason, routeId: this.routeId, routeGeneration: this.routeGeneration };
+  }
+
+  isRouteCurrent(routeId: string, routeGeneration: number): boolean {
+    return this.routeId === routeId && this.routeGeneration === routeGeneration;
+  }
+
+  isRetryDue(): boolean { return this.nextRetryAt !== null && this.now() >= this.nextRetryAt; }
 }
 
 const defaultScheduler: WatchListTimeoutScheduler = {

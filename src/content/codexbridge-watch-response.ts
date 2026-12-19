@@ -6,7 +6,8 @@ import {
   type CodexBridgeWatchSnapshot,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 
-export type CodexBridgeWatchListFailureReason = 'sender-unverified' | 'storage-error' | 'invalid-response' | 'timeout';
+export type CodexBridgeWatchListFailureReason = 'sender-unverified' | 'storage-error' | 'invalid-response' | 'timeout'
+  | 'runtime-unavailable' | 'permission-required' | 'authentication-required' | 'forbidden' | 'settings-unavailable';
 export type CodexBridgeWatchListParseResult = Readonly<{ ok: true; data: CodexBridgeWatchListData }> |
   Readonly<{ ok: false; reason: CodexBridgeWatchListFailureReason }>;
 
@@ -24,6 +25,7 @@ export function parseCodexBridgeWatchListResponse(value: unknown): CodexBridgeWa
   if (isRecord(value) && value.ok === false) {
     if (value.reason === 'invalid-request') return { ok: false, reason: 'sender-unverified' };
     if (value.reason === 'storage-error') return { ok: false, reason: 'storage-error' };
+    if (isTerminalCodexBridgeWatchListFailure(value.reason)) return { ok: false, reason: value.reason };
     return { ok: false, reason: 'invalid-response' };
   }
   if (!isRecord(value) || value.ok !== true || !isRecord(value.data) || !Array.isArray(value.data.items)
@@ -46,6 +48,12 @@ export function parseCodexBridgeWatchListResponse(value: unknown): CodexBridgeWa
       },
     },
   };
+}
+
+export function isTerminalCodexBridgeWatchListFailure(reason: unknown): reason is Extract<CodexBridgeWatchListFailureReason,
+  'sender-unverified' | 'permission-required' | 'authentication-required' | 'forbidden' | 'settings-unavailable'> {
+  return reason === 'sender-unverified' || reason === 'permission-required' || reason === 'authentication-required'
+    || reason === 'forbidden' || reason === 'settings-unavailable';
 }
 
 export function parseCodexBridgeFinalAnswer(value: unknown): CodexBridgeFinalAnswerResult | null {

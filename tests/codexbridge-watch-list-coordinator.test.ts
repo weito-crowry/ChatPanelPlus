@@ -52,16 +52,25 @@ test('取得中に届いた複数storage変更は成功後の再取得1回へま
   assert.equal(coordinator.finish(storage, true), true);
 });
 
-test('初回LISTが始まる前に始まった自動要求は初回要求へ置き換わる', () => {
+test('action refresh during an existing request queues one storage-only snapshot without overlap', () => {
+  const coordinator = new WatchListRequestCoordinator();
+  const foreground = coordinator.begin('conversation-A', 'foreground');
+  assert.ok(foreground);
+  assert.equal(coordinator.begin('conversation-A', 'action'), null);
+  assert.equal(coordinator.isCurrent(foreground), true);
+  assert.equal(coordinator.finish(foreground, true), true);
+  assert.equal(coordinator.takePendingStorageRefresh(), true);
+  assert.equal(coordinator.begin('conversation-A', 'storage')?.kind, 'storage');
+});
+
+test('初回LISTと同時のforeground要求は同じin-flightへ集約する', () => {
   const coordinator = new WatchListRequestCoordinator();
   const foreground = coordinator.begin('conversation-A', 'foreground');
   assert.ok(foreground);
   const initial = coordinator.begin('conversation-A', 'initial');
-  assert.ok(initial);
-  assert.equal(coordinator.isCurrent(foreground), false);
-  assert.equal(coordinator.isCurrent(initial), true);
-  assert.equal(coordinator.finish(foreground, false), false);
-  assert.equal(coordinator.finish(initial, true), true);
+  assert.equal(initial, null);
+  assert.equal(coordinator.isCurrent(foreground), true);
+  assert.equal(coordinator.finish(foreground, true), true);
 });
 
 test('foreground自動要求は1件だけ進行し、失敗後は停止して手動再試行の成功で再開する', () => {
@@ -80,15 +89,71 @@ test('foreground自動要求は1件だけ進行し、失敗後は停止して手
 });
 
 test('新しい明示再試行は遅延中の旧要求を無効化し、古い失敗は状態を変更しない', () => {
-  const coordinator = new WatchListRequestCoordinator();
+  let now = 0;
+  const coordinator = new WatchListRequestCoordinator(() => now);
   const first = coordinator.begin('conversation-A', 'initial');
   assert.ok(first);
+  assert.equal(coordinator.begin('conversation-A', 'manual'), null);
+  assert.equal(coordinator.isCurrent(first), true);
+  assert.equal(coordinator.finish(first, false, 'timeout'), true);
   const retry = coordinator.begin('conversation-A', 'manual');
   assert.ok(retry);
   assert.equal(coordinator.isCurrent(first), false);
-  assert.equal(coordinator.finish(first, false), false);
+  assert.equal(retry.kind, 'manual');
   assert.equal(coordinator.isCurrent(retry), true);
   assert.equal(coordinator.finish(retry, true), true);
+  assert.equal(coordinator.getRetrySnapshot().retryAttempt, 0);
+  now += 5_000;
+});
+
+test('retry backoff is 5/10/20/30/60/60 seconds and resets after success', () => {
+  let now = 100_000;
+  const coordinator = new WatchListRequestCoordinator(() => now);
+  let token = coordinator.begin('conversation-A', 'initial');
+  assert.ok(token);
+  for (const delay of [5_000, 10_000, 20_000, 30_000, 60_000, 60_000]) {
+    assert.equal(coordinator.finish(token, false, 'timeout'), true);
+    const waiting = coordinator.getRetrySnapshot();
+    assert.equal(waiting.status, 'waiting_retry');
+    assert.equal(waiting.nextRetryAt, now + delay);
+    now = waiting.nextRetryAt!;
+    token = coordinator.begin('conversation-A', 'retry');
+    assert.ok(token);
+    assert.equal(token.kind, 'retry');
+  }
+  assert.equal(coordinator.finish(token, true), true);
+  assert.deepEqual(coordinator.getRetrySnapshot(), { status: 'idle', retryAttempt: 0, nextRetryAt: null,
+    failureReason: null, routeId: 'conversation-A', routeGeneration: 0 });
+});
+
+test('foreground and storage requests wait for the deadline and coalesce into a LIST retry', () => {
+  let now = 0;
+  const coordinator = new WatchListRequestCoordinator(() => now);
+  const first = coordinator.begin('conversation-A', 'initial');
+  assert.ok(first);
+  coordinator.finish(first, false, 'storage-error');
+  assert.equal(coordinator.begin('conversation-A', 'foreground'), null);
+  assert.equal(coordinator.begin('conversation-A', 'storage'), null);
+  now = 5_000;
+  const retry = coordinator.begin('conversation-A', 'foreground');
+  assert.ok(retry);
+  assert.equal(retry.kind, 'retry');
+  assert.equal(coordinator.finish(retry, true), true);
+  assert.equal(coordinator.takePendingStorageRefresh(), false);
+});
+
+test('sender and known authentication or configuration failures are terminal until a manual retry', () => {
+  for (const reason of ['sender-unverified', 'permission-required', 'authentication-required', 'forbidden', 'settings-unavailable'] as const) {
+    const coordinator = new WatchListRequestCoordinator();
+    const token = coordinator.begin('conversation-A', 'initial');
+    assert.ok(token);
+    coordinator.finish(token, false, reason);
+    assert.equal(coordinator.getRetrySnapshot().status, 'terminal_failure');
+    assert.equal(coordinator.begin('conversation-A', 'retry'), null);
+    const manual = coordinator.begin('conversation-A', 'manual');
+    assert.ok(manual);
+    assert.equal(manual.kind, 'manual');
+  }
 });
 
 test('SPA route切替で旧会話の遅延応答は現在要求として採用されない', () => {
@@ -100,6 +165,22 @@ test('SPA route切替で旧会話の遅延応答は現在要求として採用�
   assert.ok(newRequest);
   assert.equal(coordinator.isCurrent(oldRequest), false);
   assert.equal(coordinator.isCurrent(newRequest), true);
+});
+
+test('同一会話でもrouteGenerationが変われば旧応答とretry状態を無効化する', () => {
+  let now = 0;
+  const coordinator = new WatchListRequestCoordinator(() => now);
+  const oldRequest = coordinator.begin('conversation-A', 'initial', 3);
+  assert.ok(oldRequest);
+  coordinator.finish(oldRequest, false, 'timeout');
+  assert.equal(coordinator.getRetrySnapshot().nextRetryAt, 5_000);
+  now = 5_000;
+  const delayedRetry = coordinator.begin('conversation-A', 'retry', 3);
+  assert.ok(delayedRetry);
+  coordinator.setRoute('conversation-A', 4);
+  assert.equal(coordinator.isCurrent(delayedRetry), false);
+  assert.equal(coordinator.getRetrySnapshot().status, 'idle');
+  assert.equal(coordinator.getRetrySnapshot().retryAttempt, 0);
 });
 
 test('timeoutはUI要求を解放し、遅い応答や拒否を未処理Promiseにしない', async () => {
@@ -152,5 +233,9 @@ test('sender拒否・保存失敗・不正応答は成功した空一覧と区�
     { ok: false, reason: 'sender-unverified' });
   assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'storage-error' }),
     { ok: false, reason: 'storage-error' });
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'permission-required' }),
+    { ok: false, reason: 'permission-required' });
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'unknown-temporary-error' }),
+    { ok: false, reason: 'invalid-response' });
   assert.deepEqual(parseCodexBridgeWatchListResponse(null), { ok: false, reason: 'invalid-response' });
 });

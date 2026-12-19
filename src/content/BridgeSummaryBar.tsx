@@ -7,6 +7,7 @@ import type { CodexBridgeWatchSummary } from './codexbridge-watch-summary.ts';
 import { formatRunningThreadCount, type RunningThreadSummary } from './codexbridge-running-summary.ts';
 import { classifyCodexBridgeThreadActivity } from './codexbridge-thread-order.ts';
 import { eventKindLabel, watchDateLabel, watchTurnStateLabel } from './codexbridge-watch-presentation.ts';
+import { watchListRetryStatusLabel } from './codexbridge-watch-list-retry.ts';
 
 type Props = Readonly<{
   compact?: boolean;
@@ -104,6 +105,8 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
     || currentSummary.unacknowledgedThreadCount === null || currentSummary.unacknowledgedThreadCount === 0
     || currentSummary.operationBusy || !onAcknowledgeEvents;
   const notificationDescription = 'クリックすると、現在の会話の未確認終了イベントを確認済みにします。通知履歴・監視登録・最終回答は保持されます。';
+  const watchRetryStatus = currentSummary?.status === 'error'
+    ? watchListRetryStatusLabel(currentSummary.retryStatus, currentSummary.retryRemainingSeconds) : null;
   const runningKey = `${connection.targetId ?? 'none'}:${runningSummary.targetId ?? 'none'}`;
   const watchKey = conversationId ?? 'no-conversation';
 
@@ -154,6 +157,7 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
             : currentSummary?.status === 'error' ? '会話別の監視・通知件数を取得できません。'
               : '会話別の監視・通知件数を確認しています。'}
       </p>}
+      {compact && watchRetryStatus && <p className="phase6-bridge-note" role="status">監視一覧: {watchRetryStatus}</p>}
       {currentSummary?.error && <p className="phase6-bridge-ack-error" role="alert">{currentSummary.error}</p>}
     </section>
   );
