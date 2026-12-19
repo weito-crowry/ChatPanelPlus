@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CODEX_BRIDGE_AUTO_WATCH_COMPLETION_JOBS_STORAGE_KEY,
   CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY,
 } from '../src/shared/codexbridge-thread-monitor-protocol.ts';
 import type { CodexBridgeTarget, CodexBridgeThread, CodexBridgeThreadPage } from '../src/shared/codexbridge-mcp-protocol.ts';
 import { CodexBridgeAutoThreadRegistration } from '../src/background/thread-monitor-auto-registration.ts';
 import { CodexBridgeThreadMonitor } from '../src/background/thread-monitor.ts';
+import { readAutoWatchCompletionJobs, type AutoWatchCompletionJobInput } from '../src/background/thread-monitor-auto-registration-jobs.ts';
 import { formatRegistrationOutcomes, parseRegistrationOutcomes,
   registrationOutcomesHaveFailure } from '../src/content/codexbridge-auto-watch-registration-diagnostics.ts';
 
@@ -31,6 +33,10 @@ const turnTwoId = '01a207d2-12ab-7c00-a911-3288982ab224';
 const ownerTabId = 4;
 const conversationId = 'conversation-A';
 
+function registrationSummary(value: Awaited<ReturnType<ReturnType<typeof harness>['auto']['registerCompletedAnswerWithDiagnostics']>>) {
+  return { registeredCount: value.registeredCount, outcomes: value.outcomes };
+}
+
 function liveThread(turnId: string): CodexBridgeThread {
   return { targetId: target.id, id: threadId, title: threadId, preview: null, cwd: null, updatedAt: null,
     currentExecution: { turnId, state: 'in_progress', evidence: 'live', reason: null, observedAt: null, needsAttention: false },
@@ -38,19 +44,30 @@ function liveThread(turnId: string): CodexBridgeThread {
     needsAttention: false };
 }
 
-function harness(initialTurnId: string, useOwnerLease = false) {
-  const storage = new FakeStorage();
-  const alarms = new FakeAlarms();
+function harness(initialTurnId: string, useOwnerLease = false, options: Readonly<{
+  generation?: number;
+  connectionId?: string;
+  processEpoch?: string;
+  storage?: FakeStorage;
+  alarms?: FakeAlarms;
+}> = {}) {
+  const storage = options.storage ?? new FakeStorage();
+  const alarms = options.alarms ?? new FakeAlarms();
   let threads = [liveThread(initialTurnId)];
-  let generation = 1;
+  let generation = options.generation ?? 1;
+  let connectionId = options.connectionId ?? 'connection-A';
   let claim: 'current' | 'other-tab' | 'recovering' | 'storage-error' = 'current';
   let setGenerationAfterRead: number | null = null;
+  let ownerBarrier: Promise<void> | null = null;
+  let ownerTabAvailable = true;
+  let targetAvailable = true;
+  const monitorNow = Date.now();
   const resolveAccess = async () => ({
-    connectionId: 'connection-A',
+    connectionId,
     generation,
     readStatus: async (targetId: string, id: string) => ({ targetId, threadId: id, state: 'in_progress',
       currentExecution: null, lastTurn: null, needsAttention: false }),
-    readTargets: async () => [target],
+    readTargets: async () => [targetAvailable ? target : { ...target, available: false }],
     readRunningThreads: async (): Promise<CodexBridgeThreadPage> => {
       const page = { threads, nextCursor: null };
       if (setGenerationAfterRead !== null) { generation = setGenerationAfterRead; setGenerationAfterRead = null; }
@@ -58,20 +75,71 @@ function harness(initialTurnId: string, useOwnerLease = false) {
     },
   });
   let watchId = 0;
-  const monitor = new CodexBridgeThreadMonitor(storage, alarms, resolveAccess, {
-    now: () => 1_800_000_000_000, createWatchId: () => `watch-${++watchId}`,
-  });
   const ownerLeases = { async claim() { return claim; }, async release() { return 'released' as const; } };
-  const auto = new CodexBridgeAutoThreadRegistration(storage, alarms, monitor, resolveAccess,
-    async () => ({ ok: true as const, muted: false, revision: 0 }), async () => true, async () => false,
-    useOwnerLease ? ownerLeases : undefined);
+  const createMonitor = () => new CodexBridgeThreadMonitor(storage, alarms, resolveAccess, {
+    now: () => monitorNow, createWatchId: () => `watch-${++watchId}`,
+  });
+  const ownerTabMatches = async (tabId: number, conversation: string) => {
+    const barrier = ownerBarrier;
+    if (barrier) await barrier;
+    return ownerTabAvailable && tabId === ownerTabId && conversation === conversationId;
+  };
+  const createAuto = (selectedMonitor: CodexBridgeThreadMonitor, processEpoch?: string) => new CodexBridgeAutoThreadRegistration(
+    storage, alarms, selectedMonitor, resolveAccess,
+    async () => ({ ok: true as const, muted: false, revision: 0 }), ownerTabMatches, async () => false,
+    useOwnerLease ? ownerLeases : undefined, undefined, processEpoch,
+  );
+  const monitor = createMonitor();
+  const auto = createAuto(monitor, options.processEpoch);
   return {
-    storage, monitor, auto,
+    storage, alarms, monitor, auto,
     setTurn(turnId: string) { threads = [liveThread(turnId)]; },
     setThreads(value: readonly CodexBridgeThread[]) { threads = [...value]; },
+    setGeneration(value: number) { generation = value; },
+    setConnectionId(value: string) { connectionId = value; },
+    setOwnerTabAvailable(value: boolean) { ownerTabAvailable = value; },
+    setTargetAvailable(value: boolean) { targetAvailable = value; },
+    setOwnerBarrier(value: Promise<void> | null) { ownerBarrier = value; },
     setClaim(value: typeof claim) { claim = value; },
     advanceGenerationAfterRead(value: number) { setGenerationAfterRead = value; },
+    createWorker(processEpoch: string) {
+      const workerMonitor = createMonitor();
+      return { monitor: workerMonitor, auto: createAuto(workerMonitor, processEpoch) };
+    },
   };
+}
+
+function completionJobState(storage: FakeStorage) {
+  const state = readAutoWatchCompletionJobs(storage.values[CODEX_BRIDGE_AUTO_WATCH_COMPLETION_JOBS_STORAGE_KEY]);
+  assert.ok(state);
+  return state;
+}
+
+async function completionJobInput(h: ReturnType<typeof harness>, detectedAt = Date.now()): Promise<AutoWatchCompletionJobInput> {
+  const candidates = await h.auto.getRunningCandidates(target.id, ownerTabId, conversationId, 'answer-turn', 'assistant-message');
+  assert.equal(candidates.ok, true);
+  if (!candidates.ok || !candidates.data.connectionId || candidates.data.generation === null) throw new Error('candidate lookup failed');
+  return {
+    targetId: target.id, connectionId: candidates.data.connectionId, generation: candidates.data.generation!,
+    ownerTabId, ownerConversationId: conversationId, conversationId,
+    turnKey: 'answer-turn', assistantMessageId: 'assistant-message', correlationId: 'corr-review', detectedAt,
+    threadIds: candidates.data.threads.map((candidate) => candidate.threadId),
+    expectedTurns: candidates.data.threads.map(({ threadId: candidateThreadId, turnId }) => ({ threadId: candidateThreadId, turnId })),
+  };
+}
+
+async function priorWorkerJob(): Promise<ReturnType<typeof harness>> {
+  const prior = harness(turnOneId, false, { generation: 3, processEpoch: 'worker-old' });
+  await prior.auto.setEnabled(target.id, ownerTabId, conversationId, true);
+  const job = await completionJobInput(prior);
+  prior.setOwnerBarrier(new Promise<void>(() => {}));
+  const accepted = await prior.auto.acceptCompletionJob(job);
+  assert.equal(accepted.accepted, true);
+  for (let index = 0; index < 30; index += 1) {
+    if (completionJobState(prior.storage).jobs[0]?.status === 'running') return prior;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.fail('prior worker did not persist its running job state');
 }
 
 test('legacy null-turn manual skip binds to the observed live turn and expires for the next turn', async () => {
@@ -83,8 +151,8 @@ test('legacy null-turn manual skip binds to the observed live turn and expires f
   state.entries[0]!.skippedExecutions = [{ threadId, turnId: null }];
   await h.storage.set({ [CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY]: state });
 
-  assert.deepEqual(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId, conversationId,
-    'answer-one', 'assistant-one', [threadId]), {
+  assert.deepEqual(registrationSummary(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId, conversationId,
+    'answer-one', 'assistant-one', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'explicit-skip', count: 1 }],
   });
   const persisted = h.storage.values[CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY] as typeof state;
@@ -100,8 +168,8 @@ test('登録結果は候補のlive消失と既存watch ownerを件数だけで�
   const stale = harness(turnOneId);
   await stale.auto.setEnabled(target.id, ownerTabId, conversationId, true);
   stale.setThreads([]);
-  assert.deepEqual(await stale.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'stale-turn', 'stale-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await stale.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'stale-turn', 'stale-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'candidate-no-longer-live', count: 1 }],
   });
 
@@ -124,8 +192,8 @@ test('Turn ID由来の候補は同じthreadでも登録前にturnが変われば
   const expectedTurnId = turnOneId;
   const changed = harness(turnTwoId);
   await changed.auto.setEnabled(target.id, ownerTabId, conversationId, true);
-  assert.deepEqual(await changed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'answer-changed-turn', 'assistant-changed-turn', [threadId], [{ threadId, turnId: expectedTurnId }]), {
+  assert.deepEqual(registrationSummary(await changed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'answer-changed-turn', 'assistant-changed-turn', [threadId], [{ threadId, turnId: expectedTurnId }])), {
     registeredCount: 0, outcomes: [{ reason: 'candidate-no-longer-live', count: 1 }],
   });
   assert.deepEqual(await changed.monitor.list(), []);
@@ -140,14 +208,14 @@ test('owner claimと接続generationの早期終了を区別する', async () =>
   const claimed = harness(turnOneId, true);
   await claimed.auto.setEnabled(target.id, ownerTabId, conversationId, true);
   claimed.setClaim('other-tab');
-  assert.deepEqual(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'owner-turn', 'owner-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'owner-turn', 'owner-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'owner-claim-other-tab', count: 1 }],
   });
   assert.equal((await claimed.auto.getStatus(target.id, conversationId, ownerTabId)).state, 'conflict');
   claimed.setClaim('recovering');
-  assert.deepEqual(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'recovering-turn', 'recovering-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'recovering-turn', 'recovering-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'owner-claim-recovering', count: 1 }],
   });
   assert.equal((await claimed.auto.getStatus(target.id, conversationId, ownerTabId)).state, 'recovering');
@@ -155,10 +223,70 @@ test('owner claimと接続generationの早期終了を区別する', async () =>
   const generation = harness(turnOneId);
   await generation.auto.setEnabled(target.id, ownerTabId, conversationId, true);
   generation.advanceGenerationAfterRead(2);
-  assert.deepEqual(await generation.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'generation-turn', 'generation-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await generation.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'generation-turn', 'generation-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'generation-changed', count: 1 }],
   });
+});
+
+test('Worker再起動後は同一connectionのgeneration3 jobをgeneration1で再検証して登録する', async () => {
+  const prior = await priorWorkerJob();
+  const saved = completionJobState(prior.storage).jobs[0]!;
+  assert.equal(saved.generation, 3);
+  assert.equal(saved.processEpoch, 'worker-old');
+  assert.equal(saved.status, 'running');
+
+  const restarted = harness(turnOneId, false, { storage: prior.storage, alarms: prior.alarms,
+    generation: 1, processEpoch: 'worker-new' });
+  await restarted.auto.restore();
+  const state = completionJobState(restarted.storage);
+  assert.equal(state.jobs.length, 0);
+  assert.equal(state.tombstones[0]?.status, 'complete');
+  assert.equal(state.tombstones[0]?.registeredCount, 1);
+  assert.deepEqual(state.tombstones[0]?.outcomes, [{ reason: 'registered', count: 1 }]);
+  assert.equal((await restarted.monitor.list())[0]?.baselineTurnId, turnOneId);
+});
+
+test('generation rebase after restart still rejects same-process changes, wrong connection, owner, and turn', async () => {
+  for (const scenario of [
+    ['same-process-generation', 'worker-old', 'generation-changed'],
+    ['target-unavailable', 'worker-new', 'target-unavailable'],
+    ['wrong-connection', 'worker-new', 'connection-changed'],
+    ['owner-changed', 'worker-new', 'auto-watch-disabled'],
+    ['wrong-turn', 'worker-new', 'candidate-no-longer-live'],
+  ] as const) {
+    const prior = await priorWorkerJob();
+    if (scenario[0] === 'owner-changed') {
+      const autoState = structuredClone(prior.storage.values[CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY]) as {
+        version: 1; entries: Array<Record<string, unknown> & { ownerTabId: number }>;
+      };
+      autoState.entries[0]!.ownerTabId = ownerTabId + 1;
+      await prior.storage.set({ [CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY]: autoState });
+    }
+    const restarted = harness(scenario[0] === 'wrong-turn' ? turnTwoId : turnOneId, false, {
+      storage: prior.storage, alarms: prior.alarms, generation: 1,
+      connectionId: scenario[0] === 'wrong-connection' ? 'connection-B' : 'connection-A', processEpoch: scenario[1],
+    });
+    if (scenario[0] === 'target-unavailable') restarted.setTargetAvailable(false);
+    await restarted.auto.restore();
+    const state = completionJobState(restarted.storage);
+    assert.equal(state.jobs.length, 0, scenario[0]);
+    assert.equal(state.tombstones[0]?.registeredCount, 0, scenario[0]);
+    assert.deepEqual(state.tombstones[0]?.outcomes.map(({ reason }) => reason), [scenario[2]], scenario[0]);
+    assert.deepEqual(await restarted.monitor.list(), [], scenario[0]);
+  }
+});
+
+test('Worker generation changes during restored exact-turn verification reject the stale registration', async () => {
+  const prior = await priorWorkerJob();
+  const restarted = harness(turnOneId, false, { storage: prior.storage, alarms: prior.alarms,
+    generation: 1, processEpoch: 'worker-new' });
+  restarted.advanceGenerationAfterRead(2);
+  await restarted.auto.restore();
+  const state = completionJobState(restarted.storage);
+  assert.equal(state.jobs.length, 0);
+  assert.deepEqual(state.tombstones[0]?.outcomes, [{ reason: 'generation-changed', count: 1 }]);
+  assert.deepEqual(await restarted.monitor.list(), []);
 });
 
 test('watch limitとstartWatch例外は異なる登録理由になる', async () => {
@@ -167,18 +295,22 @@ test('watch limitとstartWatch例外は異なる登録理由になる', async ()
   ] as const) {
     const h = harness(turnOneId);
     await h.auto.setEnabled(target.id, ownerTabId, conversationId, true);
-    h.monitor.startWatch = (async () => mode === 'limit'
-      ? { ok: false as const, reason: 'watch-limit' as const }
-      : Promise.reject(new Error('private exception text'))) as typeof h.monitor.startWatch;
+    let startAttempts = 0;
+    h.monitor.startWatch = (async () => {
+      startAttempts += 1;
+      return mode === 'limit' ? { ok: false as const, reason: 'watch-limit' as const }
+        : Promise.reject(new Error('private exception text'));
+    }) as typeof h.monitor.startWatch;
     const response = await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
       conversationId, `start-${mode}`, 'assistant-start', [threadId]);
     assert.equal(response.registeredCount, 0);
     assert.deepEqual(response.outcomes, [{ reason, count: 1 }]);
     assert.equal(JSON.stringify(response).includes('private exception text'), false);
-    assert.deepEqual(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-      conversationId, `start-${mode}`, 'assistant-start', [threadId]), {
-      registeredCount: 0, outcomes: [{ reason: 'completion-already-processed', count: 1 }],
+    assert.deepEqual(registrationSummary(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+      conversationId, `start-${mode}`, 'assistant-start', [threadId])), {
+      registeredCount: 0, outcomes: [{ reason: mode === 'throw' ? 'start-watch-failed' : 'completion-already-processed', count: 1 }],
     });
+    assert.equal(startAttempts, mode === 'throw' ? 2 : 1);
   }
 });
 

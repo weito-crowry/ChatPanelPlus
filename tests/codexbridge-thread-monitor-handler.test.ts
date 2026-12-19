@@ -102,7 +102,7 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
     async getRunningCandidates(targetId: string, tabId: number, conversationId: string, turnKey: string,
       assistantMessageId: string) {
       calls.push(`auto:candidates:${targetId}:${tabId}:${conversationId}:${turnKey}:${assistantMessageId}`);
-      return { ok: true as const, data: { connectionId, threads: [{ threadId: 'thread-1', turnId: 'turn-1' }] } };
+      return { ok: true as const, data: { connectionId, generation: 1, threads: [{ threadId: 'thread-1', turnId: 'turn-1' }] } };
     },
     async registerCompletedAnswer(targetId: string, candidateConnectionId: string, tabId: number, conversationId: string, turnKey: string,
       assistantMessageId: string, threadIds: readonly string[], expectedTurns?: readonly { threadId: string; turnId: string }[]) {
@@ -124,6 +124,7 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
     async resolveAccess() {
       return {
         connectionId: changeConnectionAfterRead && finalAnswerRead ? 'sha256:changed' : connectionId,
+        generation: 1,
         isCurrent: () => accessIsCurrent,
         failure: 'permission-required' as const,
         async readFinalAnswer(targetId: string, threadId: string, turnId: string) {
@@ -226,16 +227,17 @@ test('list snapshot does not report a connection from an invalidated local acces
 test('candidate endpoint returns owner-verified Bridge IDs before the final registration message', async () => {
   const { handle, calls } = handlerFixture(item.connectionId, [item], [event], false, true);
   const response = await handle({ type: 'CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES', targetId: 'target-1',
-    conversationId: 'test', turnKey: 'completed-turn', assistantMessageId: 'assistant-message' }, trustedSender);
+    conversationId: 'test', turnKey: 'completed-turn', assistantMessageId: 'assistant-message',
+    correlationId: 'completion-correlation', detectedAt: Date.now() }, trustedSender);
   assert.deepEqual(response, { ok: true, data: { connectionId: item.connectionId,
-    threads: [{ threadId: 'thread-1', turnId: 'turn-1' }] } });
+    generation: 1, threads: [{ threadId: 'thread-1', turnId: 'turn-1' }] } });
   assert.deepEqual(calls, ['auto:candidates:target-1:4:test:completed-turn:assistant-message']);
 });
 
 test('candidate request rejects oversized identity fields and extra payload before calling the owner service', async () => {
   const { handle, calls } = handlerFixture(item.connectionId, [item], [event], false, true);
   const base = { type: CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES, targetId: 'target-1', conversationId: 'test',
-    turnKey: 'turn-1', assistantMessageId: 'answer-1' };
+    turnKey: 'turn-1', assistantMessageId: 'answer-1', correlationId: 'completion-correlation', detectedAt: Date.now() };
   assert.deepEqual(await handle({ ...base, body: 'must not cross the message boundary' }, trustedSender), {
     ok: false, reason: 'invalid-request',
   });
@@ -372,25 +374,28 @@ test('自動登録のGET/SET/completionはtrusted current conversationだけに�
       state: 'off', failure: null, watchingThreadCount: 0 },
   });
   const candidateRequest = { type: CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES, targetId: 'target-1', conversationId: 'test',
-    turnKey: 'turn-1', assistantMessageId: 'answer-1' };
+    turnKey: 'turn-1', assistantMessageId: 'answer-1', correlationId: 'completion-correlation', detectedAt: Date.now() };
   assert.deepEqual(await handle(candidateRequest, trustedSender), {
-    ok: true, data: { connectionId: item.connectionId, threads: [{ threadId: 'thread-1', turnId: 'turn-1' }] },
+    ok: true, data: { connectionId: item.connectionId, generation: 1, threads: [{ threadId: 'thread-1', turnId: 'turn-1' }] },
   });
   const completed = {
     type: CODEX_BRIDGE_AUTO_WATCH_COMPLETED, targetId: 'target-1', candidateConnectionId: item.connectionId,
+    candidateGeneration: 1, correlationId: 'completion-correlation', detectedAt: Date.now(),
     conversationId: 'test', turnKey: 'turn-1',
     assistantMessageId: 'answer-1', threadIds: ['01a207cf-52ab-7900-a91d-3288982ab221'],
+    expectedTurns: [{ threadId: '01a207cf-52ab-7900-a91d-3288982ab221', turnId: 'turn-1' }],
   };
-  assert.deepEqual(await handle(completed, trustedSender), { ok: true, data: { registeredCount: 1 } });
+  assert.deepEqual(await handle(completed, trustedSender), { ok: true, data: { registeredCount: 1, outcomes: [], accepted: true, jobStatus: 'complete' } });
   const mismatched = { ...trustedSender, url: 'https://chatgpt.com/c/other', tab: { id: 8, url: 'https://chatgpt.com/c/other' } };
   assert.equal(await handle(completed, mismatched), null);
   await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }, trustedSender);
-  assert.deepEqual(calls.slice(0, 6), [
+  assert.deepEqual(calls.slice(0, 7), [
     'auto:get:target-1:test:4',
     'auto:set:target-1:4:test:true',
     'auto:get:target-1:test:4',
     'auto:candidates:target-1:4:test:turn-1:answer-1',
     `auto:completed:target-1:${item.connectionId}:4:test:turn-1:answer-1:01a207cf-52ab-7900-a91d-3288982ab221`,
+    'auto:expected-turns:01a207cf-52ab-7900-a91d-3288982ab221=turn-1',
     'foreground-request',
   ]);
   assert.equal(calls.some((call) => call.startsWith('auto:foreground:')), false);
@@ -400,8 +405,10 @@ test('自動登録completionの余分なfieldと32件超過を拒否する', asy
   const { handle, calls } = handlerFixture(item.connectionId, [item], [event], false, true);
   const base = {
     type: CODEX_BRIDGE_AUTO_WATCH_COMPLETED, targetId: 'target-1', candidateConnectionId: item.connectionId,
+    candidateGeneration: 1, correlationId: 'completion-correlation', detectedAt: Date.now(),
     conversationId: 'test', turnKey: 'turn-1',
     assistantMessageId: 'answer-1', threadIds: ['01a207cf-52ab-7900-a91d-3288982ab221'],
+    expectedTurns: [{ threadId: '01a207cf-52ab-7900-a91d-3288982ab221', turnId: 'turn-1' }],
   };
   assert.deepEqual(await handle({ ...base, text: 'must not cross the message boundary' }, trustedSender), {
     ok: false, reason: 'invalid-request',
@@ -418,10 +425,12 @@ test('completion validatorはcanonical threadに結びついた期待turnを検�
   const turnId = '01a20fc8-e85f-7333-9501-cac4e67cd7dd';
   const base = {
     type: CODEX_BRIDGE_AUTO_WATCH_COMPLETED, targetId: 'target-1', candidateConnectionId: item.connectionId,
+    candidateGeneration: 1, correlationId: 'completion-correlation', detectedAt: Date.now(),
     conversationId: 'test', turnKey: 'turn-1', assistantMessageId: 'answer-1', threadIds: [threadId],
+    expectedTurns: [{ threadId, turnId }],
   };
   assert.deepEqual(await handle({ ...base, expectedTurns: [{ threadId, turnId }] }, trustedSender), {
-    ok: true, data: { registeredCount: 1 },
+    ok: true, data: { registeredCount: 1, outcomes: [], accepted: true, jobStatus: 'complete' },
   });
   assert.deepEqual(calls, [
     `auto:completed:target-1:${item.connectionId}:4:test:turn-1:answer-1:${threadId}`,
@@ -441,11 +450,14 @@ test('completion handlerは詳細登録理由を互換フィールドと一緒�
   const { handle } = handlerFixture(item.connectionId, [item], [event], false, true, false, false, 'current', true);
   const completed = {
     type: CODEX_BRIDGE_AUTO_WATCH_COMPLETED, targetId: 'target-1', candidateConnectionId: item.connectionId,
+    candidateGeneration: 1, correlationId: 'completion-correlation', detectedAt: Date.now(),
     conversationId: 'test', turnKey: 'turn-1', assistantMessageId: 'answer-1',
     threadIds: ['01a207cf-52ab-7900-a91d-3288982ab221'],
+    expectedTurns: [{ threadId: '01a207cf-52ab-7900-a91d-3288982ab221', turnId: 'turn-1' }],
   };
   assert.deepEqual(await handle(completed, trustedSender), {
-    ok: true, data: { registeredCount: 0, outcomes: [{ reason: 'already-watching-same-owner', count: 1 }] },
+    ok: true, data: { registeredCount: 0, outcomes: [{ reason: 'already-watching-same-owner', count: 1 }],
+      accepted: true, jobStatus: 'complete' },
   });
 });
 

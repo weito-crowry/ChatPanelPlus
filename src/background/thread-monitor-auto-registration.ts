@@ -26,8 +26,11 @@ import { CodexBridgeAutoRegistrationOwner, claimOwnerForIdentity, hasOwnerRecord
   rebindAutoEntryState, type OwnerClaimResult, type OwnerMuteResult, type RuntimeOwnerClaim }
   from './thread-monitor-auto-registration-owner.ts';
 import type { CodexBridgeMonitorAccess, CodexBridgeThreadMonitor } from './thread-monitor.ts';
+import { CodexBridgeAutoWatchCompletionJobs, type AutoWatchCompletionJobInput, type AutoWatchCompletionJob,
+  type AutoWatchJobCandidate, type AutoWatchJobCandidateResult, type AutoWatchOwnerResolution }
+  from './thread-monitor-auto-registration-jobs.ts';
 
-type AlarmLike = Readonly<{ clear(name: string): Promise<boolean> }>;
+type AlarmLike = Readonly<{ clear(name: string): Promise<boolean>; create?(name: string, info: { when: number }): void }>;
 type MonitorLike = Pick<CodexBridgeThreadMonitor, 'list' | 'read' | 'startWatch' | 'stopWatch' | 'updateOwnerMute'
   | 'scheduleTargetRequest'> & Partial<Pick<CodexBridgeThreadMonitor, 'listEvents' | 'rebindOwner'>>;
 type Result = Readonly<{ ok: true; status: CodexBridgeAutoWatchStatus }>
@@ -35,6 +38,7 @@ type Result = Readonly<{ ok: true; status: CodexBridgeAutoWatchStatus }>
 
 const MAX_COMPLETION_DEDUPLICATION = 256;
 const MAX_THREAD_ID_LENGTH = 512;
+const RETRYABLE_COMPLETION_FAILURES = new Set(['timeout', 'disconnected', 'read-queue-full', 'http-error', 'unknown', 'unknown-error', 'storage-error']);
 
 function completionOutcome(reason: CodexBridgeAutoWatchRegistrationReason): CodexBridgeAutoWatchRegistrationResult {
   return { registeredCount: 0, outcomes: [{ reason, count: 1 }] };
@@ -48,12 +52,14 @@ export class CodexBridgeAutoThreadRegistration {
   private readonly loadOwnerMute: (tabId: number, conversationId: string) => Promise<OwnerMuteResult>;
   private readonly ownerTabMatches: (tabId: number, conversationId: string) => Promise<boolean>;
   private readonly ownerTabCanBeRebound: (tabId: number, conversationId: string) => Promise<boolean>;
-  private readonly ownerLeases?: Pick<CodexBridgeSessionOwnerLeases, 'claim' | 'release'>;
+  private readonly ownerLeases?: Pick<CodexBridgeSessionOwnerLeases, 'claim' | 'release'>
+    & Partial<Pick<CodexBridgeSessionOwnerLeases, 'resolveOwner'>>;
   private readonly runtimeOwner?: CodexBridgeAutoRegistrationOwner;
   private readonly candidates: CodexBridgeAutoWatchCandidates;
   private readonly queues = new CodexBridgeAutoRegistrationQueue();
   private readonly completionFlights = new Set<string>();
   private readonly recentCompletions = new Set<string>();
+  private readonly completionJobs: CodexBridgeAutoWatchCompletionJobs;
 
   constructor(
     storage: LocalStorageLike,
@@ -63,8 +69,10 @@ export class CodexBridgeAutoThreadRegistration {
     loadOwnerMute: (tabId: number, conversationId: string) => Promise<OwnerMuteResult>,
     ownerTabMatches: (tabId: number, conversationId: string) => Promise<boolean>,
     ownerTabCanBeRebound: (tabId: number, conversationId: string) => Promise<boolean> = async () => false,
-    ownerLeases?: Pick<CodexBridgeSessionOwnerLeases, 'claim' | 'release'>,
+    ownerLeases?: Pick<CodexBridgeSessionOwnerLeases, 'claim' | 'release'>
+      & Partial<Pick<CodexBridgeSessionOwnerLeases, 'resolveOwner'>>,
     onOwnerClaim?: (identity: CodexBridgeOwnerIdentity, tabId: number) => Promise<void>,
+    processEpoch?: string,
   ) {
     this.storage = storage; this.alarms = alarms; this.monitor = monitor; this.resolveAccess = resolveAccess;
     this.loadOwnerMute = loadOwnerMute; this.ownerTabMatches = ownerTabMatches; this.ownerTabCanBeRebound = ownerTabCanBeRebound;
@@ -77,6 +85,14 @@ export class CodexBridgeAutoThreadRegistration {
     });
     this.candidates = new CodexBridgeAutoWatchCandidates(storage, monitor, resolveAccess,
       ownerLeases ? async () => true : ownerTabMatches);
+    this.completionJobs = new CodexBridgeAutoWatchCompletionJobs({
+      storage, alarms, withStorage: (operation) => this.queues.withStorage(operation),
+      withTarget: (job, operation) => this.queues.withTarget(this.entryKey(job.connectionId, job.targetId, job.ownerConversationId), operation),
+      resolveOwnerTab: (job) => this.resolveCompletionJobOwner(job),
+      processCandidate: (job, candidate, ownerTabId, allowGenerationRebase, onGenerationVerified) =>
+        this.processCompletionJobCandidate(job, candidate, ownerTabId, allowGenerationRebase, onGenerationVerified),
+      ...(processEpoch === undefined ? {} : { processEpoch }),
+    });
   }
 
   async getStatus(targetId: string, conversationId: string, ownerTabId: number): Promise<CodexBridgeAutoWatchStatus> {
@@ -169,6 +185,7 @@ export class CodexBridgeAutoThreadRegistration {
           && item.ownerConversationId === conversationId ? { ...item, enabled: false, failure: null,
             liveThreadCount: null, lastScannedAt: null, nextScanAt: 0, failureCount: 0 } : item) }));
       if (saved === null) return { ok: false, reason: 'storage-error' };
+      await this.completionJobs.cancel(targetId, expectedConnectionId, conversationId, undefined, 'auto-watch-disabled');
       return { ok: true, status: await this.getStatus(targetId, conversationId, ownerTabId) };
     }
     if (this.ownerLeases) {
@@ -265,8 +282,9 @@ export class CodexBridgeAutoThreadRegistration {
     if (this.recentCompletions.has(dedupeKey)) return completionOutcome('completion-already-processed');
     if (this.completionFlights.has(dedupeKey)) return completionOutcome('completion-in-progress');
     this.completionFlights.add(dedupeKey);
+    let result: CodexBridgeAutoWatchRegistrationResult;
     try {
-      return await this.queues.withTarget(this.entryKey(candidateConnectionId, targetId, conversationId),
+      result = await this.queues.withTarget(this.entryKey(candidateConnectionId, targetId, conversationId),
         () => registerCompletedAnswerOnce({
           monitor: this.monitor, resolveAccess: this.resolveAccess, loadOwnerMute: this.loadOwnerMute,
           ownerLeasesEnabled: Boolean(this.ownerLeases),
@@ -277,14 +295,27 @@ export class CodexBridgeAutoThreadRegistration {
             this.recordFailureForOwner(connectionId, targetId, tabId, ownerConversationId, failure),
           recordFailureForEntry: (entry, failure) => this.recordFailureForEntry(entry, failure),
         }, targetId, candidateConnectionId, ownerTabId, conversationId, threadIds, expectedTurns));
+      if (!result.lastFailure || !RETRYABLE_COMPLETION_FAILURES.has(result.lastFailure)) this.rememberCompletion(dedupeKey);
+      return result;
     } finally {
-      this.rememberCompletion(dedupeKey);
       this.completionFlights.delete(dedupeKey);
     }
   }
 
+  async acceptCompletionJob(input: AutoWatchCompletionJobInput): Promise<CodexBridgeAutoWatchRegistrationResult> {
+    return this.completionJobs.accept(input);
+  }
+
+  async getCompletionJobStatus(input: Pick<AutoWatchCompletionJobInput,
+    'targetId' | 'connectionId' | 'ownerConversationId' | 'turnKey' | 'assistantMessageId'>) {
+    return this.completionJobs.status(input);
+  }
+
+  async refreshCompletionJobs(): Promise<void> { await this.completionJobs.onAlarm(); }
+
   async restore(): Promise<void> {
     try { await this.alarms.clear(CODEX_BRIDGE_AUTO_WATCH_ALARM); } catch { /* Retire legacy discovery alarms only. */ }
+    await this.completionJobs.restore();
   }
 
   async getRunningCandidates(targetId: string, ownerTabId: number, conversationId: string, turnKey: string,
@@ -305,15 +336,20 @@ export class CodexBridgeAutoThreadRegistration {
     return this.queues.withTarget(this.entryKey(connectionId, targetId, ownerConversationId), async () => {
       const entry = await this.findEntry(connectionId, targetId, ownerConversationId);
       const item = await this.monitor.read(connectionId, targetId, threadId);
-      if (entry?.enabled && entry.ownerConversationId === ownerConversationId
-        && item?.ownerConversationId === ownerConversationId) {
+      if (item?.ownerConversationId === ownerConversationId) {
         const turnId = item.currentExecutionTurnId;
-        await this.mutate((state) => ({ ...state, entries: state.entries.map((candidate) => candidate.connectionId === connectionId
-          && candidate.targetId === targetId && candidate.ownerConversationId === ownerConversationId ? {
-            ...candidate,
-            skippedExecutions: [...candidate.skippedExecutions.filter((skip) => skip.threadId !== threadId), { threadId, turnId }]
-              .slice(-MAX_SKIPS_PER_ENTRY),
-          } : candidate) }));
+        let skipSaved = false;
+        if (entry?.enabled && entry.ownerConversationId === ownerConversationId) {
+          const saved = await this.mutate((state) => ({ state: { ...state, entries: state.entries.map((candidate) => candidate.connectionId === connectionId
+            && candidate.targetId === targetId && candidate.ownerConversationId === ownerConversationId ? {
+              ...candidate,
+              skippedExecutions: [...candidate.skippedExecutions.filter((skip) => skip.threadId !== threadId), { threadId, turnId }]
+                .slice(-MAX_SKIPS_PER_ENTRY),
+            } : candidate) }, value: true }));
+          skipSaved = saved === true;
+        }
+        if (turnId) await this.completionJobs.cancel(targetId, connectionId, ownerConversationId, { threadId, turnId });
+        if (entry?.enabled && !skipSaved) return false;
       }
       return this.monitor.stopWatch(connectionId, targetId, threadId, ownerConversationId);
     });
@@ -352,6 +388,59 @@ export class CodexBridgeAutoThreadRegistration {
   private claimRuntimeOwner(identity: CodexBridgeOwnerIdentity, ownerTabId: number): Promise<RuntimeOwnerClaim> {
     return this.runtimeOwner!.claim(identity, ownerTabId);
   }
+
+  private async resolveCompletionJobOwner(job: AutoWatchCompletionJob): Promise<AutoWatchOwnerResolution> {
+    const identity = { connectionId: job.connectionId, targetId: job.targetId, conversationId: job.ownerConversationId };
+    if (this.ownerLeases?.resolveOwner) {
+      const owner = await this.ownerLeases.resolveOwner(identity).catch(() => ({ kind: 'storage-error' as const }));
+      if (owner.kind === 'owner') return owner.tabId;
+      if (owner.kind === 'storage-error') return { retryReason: 'storage-error' };
+      if (owner.kind === 'recovering') return { retryReason: 'owner-recovering' };
+      return null;
+    }
+    if (this.ownerLeases) {
+      const claim = await this.claimRuntimeOwner(identity, job.ownerTabId).catch(() => 'storage-error' as const);
+      if (claim === 'current') return job.ownerTabId;
+      if (claim === 'storage-error') return { retryReason: 'storage-error' };
+      if (claim === 'recovering') return { retryReason: 'owner-recovering' };
+      return null;
+    }
+    return await this.ownerTabMatches(job.ownerTabId, job.ownerConversationId).catch(() => false) ? job.ownerTabId : null;
+  }
+
+  private async processCompletionJobCandidate(job: AutoWatchCompletionJob, candidate: AutoWatchJobCandidate,
+    ownerTabId: number, allowGenerationRebase: boolean,
+    onGenerationVerified: (generation: number) => void): Promise<AutoWatchJobCandidateResult> {
+    const outcome = await registerCompletedAnswerOnce({
+      monitor: this.monitor, resolveAccess: this.resolveAccess, loadOwnerMute: this.loadOwnerMute,
+      ownerLeasesEnabled: Boolean(this.ownerLeases),
+      claimRuntimeOwner: (identity, tabId) => this.claimRuntimeOwner(identity, tabId),
+      readState: () => this.readState(),
+      mutate: <T>(operation: (state: AutoState) => AutoState | { state: AutoState; value: T }) => this.mutate(operation),
+      ownerTabMatches: this.ownerTabMatches,
+      recordFailureForOwner: (connectionId, targetId, tabId, ownerConversationId, failure) =>
+        this.recordFailureForOwner(connectionId, targetId, tabId, ownerConversationId, failure),
+      recordFailureForEntry: (entry, failure) => this.recordFailureForEntry(entry, failure),
+    }, job.targetId, job.connectionId, ownerTabId, job.ownerConversationId, [candidate.threadId],
+    [{ threadId: candidate.threadId, turnId: candidate.turnId }], job.generation, job.expiresAt,
+    allowGenerationRebase, onGenerationVerified);
+    const reason = outcome.outcomes[0]?.reason ?? 'bridge-read-failed';
+    const registeredCount = Math.min(1, outcome.registeredCount) as 0 | 1;
+    const transient = Boolean(outcome.lastFailure && RETRYABLE_COMPLETION_FAILURES.has(outcome.lastFailure));
+    if (registeredCount || transient) return { status: registeredCount ? 'done' : 'retry',
+      reason: registeredCount ? 'registered' : reason, registeredCount, lastFailure: outcome.lastFailure,
+      stage: outcome.stage, elapsedMs: outcome.elapsedMs,
+      ...(outcome.verifiedGeneration === undefined ? {} : { verifiedGeneration: outcome.verifiedGeneration }) };
+    if (reason === 'bridge-read-failed' && !outcome.lastFailure) {
+      return { status: 'retry', reason, registeredCount: 0, lastFailure: 'unknown-error',
+        stage: outcome.stage, elapsedMs: outcome.elapsedMs,
+        ...(outcome.verifiedGeneration === undefined ? {} : { verifiedGeneration: outcome.verifiedGeneration }) };
+    }
+    return { status: 'done', reason, registeredCount: 0, lastFailure: outcome.lastFailure,
+      stage: outcome.stage, elapsedMs: outcome.elapsedMs,
+      ...(outcome.verifiedGeneration === undefined ? {} : { verifiedGeneration: outcome.verifiedGeneration }) };
+  }
+
   private emptyStatus(targetId: string, connectionId: string | null, conversationId: string,
     state: CodexBridgeAutoWatchStatus['state'], failure: CodexBridgeAutoWatchFailure | null): CodexBridgeAutoWatchStatus {
     return { targetId, connectionId, enabled: false, ownerConversationId: state === 'conflict' ? null : conversationId,

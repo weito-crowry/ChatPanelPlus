@@ -89,6 +89,10 @@ async function candidates(h: ReturnType<typeof harness>) {
     'answer-turn', 'assistant-message');
 }
 
+function registrationSummary(value: Awaited<ReturnType<ReturnType<typeof harness>['auto']['registerCompletedAnswerWithDiagnostics']>>) {
+  return { registeredCount: value.registeredCount, outcomes: value.outcomes };
+}
+
 test('32-01 rootとChildのIDが回答に含まれる場合はrootだけ候補となり、Childなしで登録する', async () => {
   const h = harness([liveThread(rootId, rootTurnId, { executionKind: 'workflow_root' }),
     liveThread(childId, childTurnId, { executionKind: 'workflow_child' })]);
@@ -100,7 +104,7 @@ test('32-01 rootとChildのIDが回答に含まれる場合はrootだけ候補�
 
   const result = await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', owner.ownerTabId,
     owner.ownerConversationId, 'answer-turn', 'assistant-message', [rootId, childId]);
-  assert.deepEqual(result, { registeredCount: 1, outcomes: [
+  assert.deepEqual(registrationSummary(result), { registeredCount: 1, outcomes: [
     { reason: 'workflow-child-excluded', count: 1 }, { reason: 'registered', count: 1 },
   ] });
   assert.deepEqual((await h.monitor.list()).map(({ threadId }) => threadId), [rootId]);
@@ -110,7 +114,7 @@ test('32-02 Childのみの場合は候補を返さず登録しない（親IDな�
   const h = harness([liveThread(childId, childTurnId, { executionKind: 'workflow_child' })]);
   await enable(h);
   const found = await candidates(h);
-  assert.deepEqual(found, { ok: true, data: { connectionId: 'connection-A', threads: [] } });
+  assert.deepEqual(found, { ok: true, data: { connectionId: 'connection-A', generation: 7, threads: [] } });
   assert.deepEqual(await h.monitor.list(), []);
 });
 
@@ -148,12 +152,12 @@ test('32-06 旧Bridgeの種別なしは従来通り自動登録する', async ()
 test('32-07 登録直前にChild種別が判明した候補は除外理由付きで登録しない', async () => {
   const h = harness([liveThread(childId, childTurnId)]);
   await enable(h);
-  assert.deepEqual(await candidates(h), { ok: true, data: { connectionId: 'connection-A',
+  assert.deepEqual(await candidates(h), { ok: true, data: { connectionId: 'connection-A', generation: 7,
     threads: [{ threadId: childId, turnId: childTurnId }] } });
   h.setThreads([liveThread(childId, childTurnId, { executionKind: 'workflow_child' })]);
   const result = await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', owner.ownerTabId,
     owner.ownerConversationId, 'late-child-turn', 'late-child-message', [childId], [{ threadId: childId, turnId: childTurnId }]);
-  assert.deepEqual(result, { registeredCount: 0, outcomes: [{ reason: 'workflow-child-excluded', count: 1 }] });
+  assert.deepEqual(registrationSummary(result), { registeredCount: 0, outcomes: [{ reason: 'workflow-child-excluded', count: 1 }] });
   assert.deepEqual(await h.monitor.list(), []);
 });
 
@@ -198,10 +202,10 @@ test('32-12 row直下の現在Turn Childはlast_turnが別Turnでも自動監視
   await enable(h);
 
   const found = await candidates(h);
-  assert.deepEqual(found, { ok: true, data: { connectionId: 'connection-A', threads: [] } });
+  assert.deepEqual(found, { ok: true, data: { connectionId: 'connection-A', generation: 7, threads: [] } });
   const result = await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', owner.ownerTabId,
     owner.ownerConversationId, 'row-child-turn', 'row-child-message', [childId]);
-  assert.deepEqual(result, { registeredCount: 0, outcomes: [{ reason: 'workflow-child-excluded', count: 1 }] });
+  assert.deepEqual(registrationSummary(result), { registeredCount: 0, outcomes: [{ reason: 'workflow-child-excluded', count: 1 }] });
 });
 
 test('32-10 一覧と手動操作ではChildを表示・監視できる', async () => {

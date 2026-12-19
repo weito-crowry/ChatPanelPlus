@@ -18,11 +18,15 @@ import { harness as statisticsHarness, settle, turn, FakeMutationObserver } from
 
 class FakeStorage {
   readonly values: Record<string, unknown> = {};
+  failSet = false;
   async get(keys: string[]): Promise<Record<string, unknown>> {
     return Object.fromEntries(keys.filter((key) => key in this.values)
       .map((key) => [key, structuredClone(this.values[key])]));
   }
-  async set(items: Record<string, unknown>): Promise<void> { Object.assign(this.values, structuredClone(items)); }
+  async set(items: Record<string, unknown>): Promise<void> {
+    if (this.failSet) throw new Error('storage unavailable');
+    Object.assign(this.values, structuredClone(items));
+  }
 }
 
 class FakeAlarms {
@@ -63,7 +67,7 @@ function harness(initialThreads: readonly CodexBridgeThread[] = []) {
   let ownerTabMatches = true;
   let fetchBarrier: Promise<void> | null = null;
   const resolveAccess = async () => ({
-    connectionId,
+    connectionId, generation: 1,
     readStatus: async (targetId: string, threadId: string) => statusOverride ?? ({
       targetId, threadId, state: 'in_progress', currentExecution: null,
       lastTurn: { turnId: turnOneId, status: 'in_progress' as const, category: null,
@@ -145,11 +149,11 @@ test('Bridge候補取得は明示ON後だけ行い、応答中のlive thread-tur
       ...liveThread(estimatedId, turnTwoId).currentExecution!, state: 'estimated_running', evidence: 'inferred',
     } },
   ]);
-  assert.deepEqual(await getCandidates(h), { ok: true, data: { connectionId: null, threads: [] } });
+  assert.deepEqual(await getCandidates(h), { ok: true, data: { connectionId: null, generation: null, threads: [] } });
   assert.equal(h.runningOnlyCalls, 0);
   assert.equal((await enable(h)).ok, true);
   assert.deepEqual(await getCandidates(h), { ok: true, data: {
-    connectionId: 'connection-A', threads: [{ threadId: threadOneId, turnId: turnOneId }],
+    connectionId: 'connection-A', generation: 1, threads: [{ threadId: threadOneId, turnId: turnOneId }],
   } });
   assert.equal(h.runningOnlyCalls, 1);
 });
@@ -163,7 +167,7 @@ test('完了turn/message identityはthread ID上限512文字ではなくschema�
   assert.equal(assistantMessageId.length, 900);
   assert.deepEqual(await h.auto.getRunningCandidates(target.id, ownerA.ownerTabId, ownerA.ownerConversationId,
     turnKey, assistantMessageId), {
-    ok: true, data: { connectionId: 'connection-A', threads: [{ threadId: threadOneId, turnId: turnOneId }] },
+    ok: true, data: { connectionId: 'connection-A', generation: 1, threads: [{ threadId: threadOneId, turnId: turnOneId }] },
   });
   assert.equal(h.runningOnlyCalls, 1);
 });
@@ -265,20 +269,6 @@ test('複数IDと重複IDは一度ずつ登録し、同じ完了messageの再送
   assert.deepEqual((await h.monitor.list()).map((item) => item.threadId).sort(), [threadOneId, threadTwoId].sort());
 });
 
-test('watch登録例外は件数APIでは0件になり、同じ完了messageの再送も抑止する', async () => {
-  const h = harness([liveThread(threadOneId, turnOneId)]);
-  await enable(h);
-  const originalStartWatch = h.monitor.startWatch.bind(h.monitor);
-  h.monitor.startWatch = (async (...args: Parameters<typeof h.monitor.startWatch>) => {
-    if (args[1] === threadOneId) throw new Error('injected watch failure');
-    return originalStartWatch(...args);
-  }) as typeof h.monitor.startWatch;
-  const completion = { turnKey: 'exception-turn', assistantMessageId: 'exception-message' };
-  assert.equal(await register(h, [threadOneId], completion), 0);
-  assert.equal(await register(h, [threadOneId], completion), 0);
-  assert.equal(h.runningOnlyCalls, 1);
-});
-
 test('turn IDだけ、他targetの同名ID、substring候補は登録されない', async () => {
   const h = harness([liveThread(threadOneId, turnOneId), liveThread('remote-native', turnTwoId, 'target-2')]);
   await enable(h);
@@ -324,6 +314,15 @@ test('手動解除したlive executionはskipし、新しいturnは再登録す�
   h.threads = [liveThread(threadOneId, turnTwoId)];
   assert.equal(await register(h, [threadOneId], { turnKey: 'new-live-turn', assistantMessageId: 'next-answer-2' }), 1);
   assert.equal((await h.monitor.list())[0]?.baselineTurnId, turnTwoId);
+});
+
+test('手動解除のskip保存に失敗した場合はwatchを残して自動再登録を防ぐ', async () => {
+  const h = harness([liveThread(threadOneId, turnOneId)]);
+  await enable(h);
+  assert.equal(await register(h, [threadOneId]), 1);
+  h.storage.failSet = true;
+  assert.equal(await h.auto.stopWatch('connection-A', target.id, threadOneId, ownerA.ownerConversationId), false);
+  assert.ok(await h.monitor.read('connection-A', target.id, threadOneId));
 });
 
 test('OFFはwatchを削除せず、worker restoreは旧alarmだけを解除して発見を再開しない', async () => {
@@ -425,7 +424,7 @@ test('AnswerCompletionTrackerから実サービスまで、音声状態に関係
         });
         if (match.status !== 'ready') return 0;
         return auto.auto.registerCompletedAnswer(target.id, match.connectionId, ownerA.ownerTabId, notice.conversationId,
-          notice.turnKey, notice.assistantMessageId, match.threadIds);
+          notice.turnKey, notice.assistantMessageId, match.threadIds, match.expectedTurns);
       })();
     });
     const stats = statisticsHarness(`/c/${ownerA.ownerConversationId}`, false, undefined, {
@@ -469,7 +468,7 @@ test('Bridge応答前に現在本文から候補IDが消えた場合は監視登
         targetId: target.id, conversationId: notice.conversationId }), target.id, notice.conversationId, notice);
       if (match.status !== 'ready') return 0;
       return auto.auto.registerCompletedAnswer(target.id, match.connectionId, ownerA.ownerTabId, notice.conversationId,
-        notice.turnKey, notice.assistantMessageId, match.threadIds);
+        notice.turnKey, notice.assistantMessageId, match.threadIds, match.expectedTurns);
     })();
   });
   const stats = statisticsHarness(`/c/${ownerA.ownerConversationId}`, false, undefined, {

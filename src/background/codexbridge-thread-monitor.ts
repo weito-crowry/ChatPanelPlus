@@ -9,6 +9,7 @@ import {
   CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES,
   CODEX_BRIDGE_AUTO_WATCH_SET,
   CODEX_BRIDGE_AUTO_WATCH_COMPLETED,
+  CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS,
   CODEX_BRIDGE_WATCH_LIST,
   CODEX_BRIDGE_WATCH_READ,
   CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER,
@@ -71,7 +72,7 @@ export type CodexBridgeThreadMonitorHandlerOptions = Readonly<{
   >;
   autoRegistration?: Pick<CodexBridgeAutoThreadRegistration, 'getStatus' | 'setEnabled' | 'getRunningCandidates'
     | 'registerCompletedAnswer' | 'stopWatch'> & Partial<Pick<CodexBridgeAutoThreadRegistration,
-      'claimOwner' | 'registerCompletedAnswerWithDiagnostics'>>;
+      'claimOwner' | 'registerCompletedAnswerWithDiagnostics' | 'acceptCompletionJob' | 'getCompletionJobStatus'>>;
 }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -171,20 +172,32 @@ function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBrid
     && (value.type === CODEX_BRIDGE_AUTO_WATCH_GET
       ? keys.length === 3 : keys.length === 4 && typeof value.enabled === 'boolean')) return true;
   if (value.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED) {
-    const hasExpectedTurns = Object.hasOwn(value, 'expectedTurns');
-    return keys.length === (hasExpectedTurns ? 8 : 7) && isCodexBridgeWatchIdentifier(value.targetId) && value.targetId.length <= 512
+    return keys.length === 11 && isCodexBridgeWatchIdentifier(value.targetId) && value.targetId.length <= 512
       && isCodexBridgeWatchIdentifier(value.candidateConnectionId) && value.candidateConnectionId.length <= 96
+      && Number.isSafeInteger(value.candidateGeneration) && (value.candidateGeneration as number) >= 0
+      && typeof value.correlationId === 'string' && /^[\w-]{1,96}$/.test(value.correlationId)
+      && Number.isSafeInteger(value.detectedAt) && (value.detectedAt as number) <= Date.now()
       && isConversationId(value.conversationId)
       && isCodexBridgeAutoWatchIdentity(value.turnKey) && isCodexBridgeAutoWatchIdentity(value.assistantMessageId)
       && Array.isArray(value.threadIds) && value.threadIds.length > 0 && value.threadIds.length <= 32
       && Array.from(value.threadIds).every((id) => isCodexBridgeWatchIdentifier(id) && id.length <= 512)
       && new Set(value.threadIds).size === value.threadIds.length
-      && (!hasExpectedTurns || isCodexBridgeAutoWatchExpectedTurns(value.expectedTurns, value.threadIds as string[]));
+      && Array.isArray(value.expectedTurns) && value.expectedTurns.length === value.threadIds.length
+      && isCodexBridgeAutoWatchExpectedTurns(value.expectedTurns, value.threadIds as string[]);
   }
   if (value.type === CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES) {
-    return keys.length === 5 && isCodexBridgeWatchIdentifier(value.targetId) && value.targetId.length <= 512
+    return keys.length === 7 && isCodexBridgeWatchIdentifier(value.targetId) && value.targetId.length <= 512
       && isConversationId(value.conversationId)
-      && isCodexBridgeAutoWatchIdentity(value.turnKey) && isCodexBridgeAutoWatchIdentity(value.assistantMessageId);
+      && isCodexBridgeAutoWatchIdentity(value.turnKey) && isCodexBridgeAutoWatchIdentity(value.assistantMessageId)
+      && typeof value.correlationId === 'string' && /^[\w-]{1,96}$/.test(value.correlationId)
+      && Number.isSafeInteger(value.detectedAt) && (value.detectedAt as number) <= Date.now();
+  }
+  if (value.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS) {
+    return keys.length === 7 && isCodexBridgeWatchIdentifier(value.targetId) && value.targetId.length <= 512
+      && isCodexBridgeWatchIdentifier(value.candidateConnectionId) && value.candidateConnectionId.length <= 96
+      && isConversationId(value.conversationId) && isCodexBridgeAutoWatchIdentity(value.turnKey)
+      && isCodexBridgeAutoWatchIdentity(value.assistantMessageId)
+      && typeof value.correlationId === 'string' && /^[\w-]{1,96}$/.test(value.correlationId);
   }
   if (value.type === CODEX_BRIDGE_WATCH_START) {
     return keys.length === 4 && keys.includes('targetId') && keys.includes('threadId') && keys.includes('conversationId')
@@ -250,8 +263,9 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
     | CodexBridgeWatchResponse<Readonly<{ removed: boolean }>>
     | CodexBridgeWatchResponse<CodexBridgeWatchListData>
     | CodexBridgeWatchResponse<CodexBridgeAutoWatchStatus>
-    | CodexBridgeWatchResponse<Readonly<{ connectionId: string | null; threads: readonly { threadId: string; turnId: string }[] }>>
-    | CodexBridgeWatchResponse<Readonly<{ registeredCount: number; outcomes?: CodexBridgeAutoWatchRegistrationResult['outcomes'] }>>
+    | CodexBridgeWatchResponse<Readonly<{ connectionId: string | null; generation: number | null;
+      threads: readonly { threadId: string; turnId: string }[] }>>
+    | CodexBridgeWatchResponse<CodexBridgeAutoWatchRegistrationResult>
     | CodexBridgeWatchResponse<CodexBridgeWatchSnapshot | null>
     | CodexBridgeWatchResponse<CodexBridgeWatchListData>
     | CodexBridgeWatchResponse<CodexBridgeFinalAnswerResult>
@@ -264,7 +278,7 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
     const requestedConversationId = message.type === CODEX_BRIDGE_WATCH_START
       || message.type === CODEX_BRIDGE_AUTO_WATCH_GET || message.type === CODEX_BRIDGE_AUTO_WATCH_SET
       || message.type === CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES
-      || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED
+      || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS
       ? message.conversationId : undefined;
     const identity = trustedConversation(sender, options.extensionId, requestedConversationId);
     if (!identity) return null;
@@ -279,22 +293,36 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
         return result.ok ? { ok: true, data: result.status } : { ok: false, reason: result.reason };
       }
       if (message.type === CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES) {
-        if (!options.autoRegistration) return { ok: true, data: { connectionId: null, threads: [] } };
+        if (!options.autoRegistration) return { ok: true, data: { connectionId: null, generation: null, threads: [] } };
         return options.autoRegistration.getRunningCandidates(message.targetId, identity.tabId, identity.conversationId,
           message.turnKey, message.assistantMessageId);
       }
       if (message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED) {
-        if (!options.autoRegistration) return { ok: true, data: { registeredCount: 0 } };
+        if (!options.autoRegistration) return { ok: false, reason: 'storage-error' };
+        if (options.autoRegistration.acceptCompletionJob) {
+          const data = await options.autoRegistration.acceptCompletionJob({ targetId: message.targetId,
+            connectionId: message.candidateConnectionId, generation: message.candidateGeneration, ownerTabId: identity.tabId,
+            ownerConversationId: identity.conversationId, conversationId: identity.conversationId, turnKey: message.turnKey,
+            assistantMessageId: message.assistantMessageId, correlationId: message.correlationId,
+            detectedAt: message.detectedAt, threadIds: message.threadIds, expectedTurns: message.expectedTurns });
+          return data.accepted ? { ok: true, data } : { ok: false, reason: data.outcomes[0]?.reason ?? 'storage-error' };
+        }
         if (options.autoRegistration.registerCompletedAnswerWithDiagnostics) {
           const data = await options.autoRegistration.registerCompletedAnswerWithDiagnostics(message.targetId,
             message.candidateConnectionId, identity.tabId, identity.conversationId, message.turnKey,
             message.assistantMessageId, message.threadIds, message.expectedTurns);
-          return { ok: true, data };
+          return { ok: true, data: { ...data, accepted: true, jobStatus: 'complete' as const } };
         }
         const registeredCount = await options.autoRegistration.registerCompletedAnswer(message.targetId,
           message.candidateConnectionId, identity.tabId, identity.conversationId, message.turnKey,
           message.assistantMessageId, message.threadIds, message.expectedTurns);
-        return { ok: true, data: { registeredCount } };
+        return { ok: true, data: { registeredCount, outcomes: [], accepted: true, jobStatus: 'complete' as const } };
+      }
+      if (message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS) {
+        const data = await options.autoRegistration?.getCompletionJobStatus?.({ targetId: message.targetId,
+          connectionId: message.candidateConnectionId, ownerConversationId: identity.conversationId,
+          turnKey: message.turnKey, assistantMessageId: message.assistantMessageId });
+        return data ? { ok: true, data } : { ok: false, reason: 'completion-job-not-found' };
       }
       if (message.type === CODEX_BRIDGE_WATCH_START) {
         const ownerClaim = await options.autoRegistration?.claimOwner?.(message.targetId, identity.conversationId, identity.tabId);

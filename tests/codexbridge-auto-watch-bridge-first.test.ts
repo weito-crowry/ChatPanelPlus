@@ -9,6 +9,25 @@ const THREAD_B = '01a207d0-12ab-7c00-a911-3288982ab222';
 const UNRELATED_UUID = '01a207d1-12ab-7c00-a911-3288982ab223';
 const notice = { conversationId: 'owner', turnKey: 'completed-turn', assistantMessageId: 'assistant-id' };
 
+function candidateResponse(threadIds: readonly string[]) {
+  return { ok: true, data: threadIds.length
+    ? { connectionId: 'connection-A', generation: 1,
+      threads: threadIds.map((threadId, index) => ({ threadId, turnId: `live-turn-${index + 1}` })) }
+    : { connectionId: null, generation: null, threads: [] } };
+}
+
+function matchSummary(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('status' in value) || value.status !== 'ready') return value;
+  const result = value as Record<string, unknown>;
+  return { status: result.status, connectionId: result.connectionId, threadIds: result.threadIds,
+    candidateThreadIds: result.candidateThreadIds };
+}
+
+function progressSummary(value: readonly unknown[]): unknown[] {
+  return value.map((entry) => typeof entry === 'object' && entry !== null
+    ? Object.fromEntries(Object.entries(entry).filter(([key]) => ['stage', 'status', 'count', 'reason'].includes(key))) : entry);
+}
+
 function latestMutationObserver(): FakeMutationObserver | null {
   return FakeMutationObserver.latest;
 }
@@ -108,15 +127,15 @@ test('Bridge応答後に現在の本文だけを照合し、候補なしなら�
     return candidates;
   }, () => page, 'target-1', 'owner', notice);
   assert.deepEqual(order, ['bridge-read']);
-  resolveCandidates({ ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A] } });
+  resolveCandidates(candidateResponse([THREAD_A]));
   const matched = await matching;
   assert.deepEqual(order, ['bridge-read', 'body-read']);
-  assert.deepEqual(matched, { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A] });
+  assert.deepEqual(matchSummary(matched), { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A] });
 
   order.length = 0;
   const noCandidates = await matchAfterBridge!(async () => {
     order.push('bridge-read');
-    return { ok: true, data: { connectionId: null, threadIds: [] } };
+    return candidateResponse([]);
   }, () => page, 'target-1', 'owner', notice);
   assert.deepEqual(order, ['bridge-read']);
   assert.deepEqual(noCandidates, { status: 'skipped', reason: 'no-running-candidates' });
@@ -132,19 +151,21 @@ test('照合進捗は候補数と一致数だけを通知しthread IDや本文�
   h.document.root.append(turn(notice.turnKey, '質問', `対象ID: ${THREAD_A}`, notice.assistantMessageId));
   const progress: unknown[] = [];
   const matched = await matchAfterBridge!(async () => ({
-    ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A, THREAD_B] },
+    ...candidateResponse([THREAD_A, THREAD_B]),
   }), () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1', conversationId: 'owner' }),
   'target-1', 'owner', notice, (entry) => progress.push(entry));
-  assert.deepEqual(matched, { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A, THREAD_B] });
-  assert.deepEqual(progress, [
+  assert.deepEqual(matchSummary(matched), { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A, THREAD_B] });
+  assert.deepEqual(progressSummary(progress), [
     { stage: 'candidates', status: 'ok', count: 2 },
     { stage: 'match', status: 'ok', count: 1 },
   ]);
+  assert.ok(progress.every((entry) => typeof entry === 'object' && entry !== null
+    && 'elapsedMs' in entry && Number.isSafeInteger((entry as Record<string, unknown>).elapsedMs)));
   assert.equal(JSON.stringify(progress).includes(THREAD_A), false);
   assert.equal(JSON.stringify(progress).includes(notice.turnKey), false);
 });
 
-test('Bridgeの異常reasonに識別子が混入した場合は診断コードをruntime-unavailableへ丸める', async () => {
+test('Bridgeの不正reasonに識別子が混入した場合はprotocol-errorへ丸め再試行しない', async () => {
   const api = await import('../src/content/codexbridge-auto-watch-completion.ts') as Record<string, unknown>;
   const matchAfterBridge = api.matchCompletedAnswerAfterBridgeCandidates as
     ((request: () => Promise<unknown>, getPage: () => unknown, targetId: string, conversationId: string,
@@ -155,8 +176,8 @@ test('Bridgeの異常reasonに識別子が混入した場合は診断コード�
   const matched = await matchAfterBridge!(async () => ({ ok: false, reason: `failed-${THREAD_A}` }),
     () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1', conversationId: 'owner' }),
     'target-1', 'owner', notice, (entry) => progress.push(entry));
-  assert.deepEqual(matched, { status: 'failed', reason: 'runtime-unavailable' });
-  assert.deepEqual(progress, [{ stage: 'candidates', status: 'failed', reason: 'runtime-unavailable' }]);
+  assert.deepEqual(matched, { status: 'failed', reason: 'protocol-error' });
+  assert.deepEqual(progressSummary(progress), [{ stage: 'candidates', status: 'failed', reason: 'protocol-error' }]);
   assert.equal(JSON.stringify(progress).includes(THREAD_A), false);
 });
 
@@ -212,8 +233,8 @@ test('候補取得中の属性・非本文UI・同一semantic textの再描画�
       body.replaceChildren(new FakeElement('p', {}, `ID ${THREAD_A}`));
       observer?.notify(body, body.children[0]!);
     }
-    resolveCandidates({ ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A, THREAD_B] } });
-    assert.deepEqual(await matching,
+    resolveCandidates(candidateResponse([THREAD_A, THREAD_B]));
+    assert.deepEqual(matchSummary(await matching),
       { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A, THREAD_B] }, change);
   }
 });
@@ -230,10 +251,10 @@ test('候補取得待ちのmain配下にある無関係な属性・子要素・�
   const matched = await matchAfterBridge!(async () => {
     h.document.root.setAttribute('aria-label', 'main updated');
     h.document.root.append(new FakeElement('div', { 'data-testid': 'react-ui' }, 'React UI text'));
-    return { ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A] } };
+    return candidateResponse([THREAD_A]);
   }, () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1', conversationId: 'owner' }),
   'target-1', 'owner', notice);
-  assert.deepEqual(matched, { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A] });
+  assert.deepEqual(matchSummary(matched), { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A] });
 });
 
 test('Bridge応答時の現在本文・assistant identity/state・turn一意性で照合を判定する', async () => {
@@ -295,10 +316,10 @@ test('Bridge応答時の現在本文・assistant identity/state・turn一意性�
     } else {
       h.document.root.append(turn(notice.turnKey, '質問', `ID ${THREAD_A}`, notice.assistantMessageId));
     }
-    resolveCandidates({ ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A, THREAD_B] } });
+    resolveCandidates(candidateResponse([THREAD_A, THREAD_B]));
     const matched = await matching as CodexBridgeAutoWatchMatchResult;
     if (change === 'text' || change === 'replace' || change === 'root') {
-      assert.deepEqual(matched, { status: 'ready', connectionId: 'connection-A',
+      assert.deepEqual(matchSummary(matched), { status: 'ready', connectionId: 'connection-A',
         threadIds: [change === 'text' ? THREAD_B : THREAD_A], candidateThreadIds: [THREAD_A, THREAD_B] }, change);
     } else {
       assert.equal(matched.status, 'skipped', change);
@@ -328,10 +349,10 @@ test('Bridge応答後に読み取った現在本文のIDを使って照合する
     return clone;
   };
   const matched = await matchAfterBridge!(async () => ({
-    ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A, THREAD_B] },
+    ...candidateResponse([THREAD_A, THREAD_B]),
   }), () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1', conversationId: 'owner' }),
   'target-1', 'owner', notice);
-  assert.deepEqual(matched, { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_B], candidateThreadIds: [THREAD_A, THREAD_B] });
+  assert.deepEqual(matchSummary(matched), { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_B], candidateThreadIds: [THREAD_A, THREAD_B] });
   assert.equal(reads, 1);
 });
 
@@ -350,7 +371,7 @@ test('Bridge照会後のSPA会話route変更では本文を照合しない', asy
   const matched = await matchAfterBridge!(async () => {
     order.push('bridge-read');
     h.window.location.pathname = '/c/other';
-    return { ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A] } };
+    return candidateResponse([THREAD_A]);
   }, () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1',
     conversationId: h.window.location.pathname === '/c/owner' ? 'owner' : 'other' }),
   'target-1', 'owner', notice);
@@ -376,8 +397,8 @@ test('Bridge要求を先行し、応答後に本文を一度だけ読む', async
     () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1', conversationId: 'owner' }),
     'target-1', 'owner', notice);
   assert.deepEqual(order, ['bridge-request']);
-  resolveCandidates({ ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A, THREAD_B] } });
-  assert.deepEqual(await matching,
+  resolveCandidates(candidateResponse([THREAD_A, THREAD_B]));
+  assert.deepEqual(matchSummary(await matching),
     { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A, THREAD_B] });
   assert.deepEqual(order, ['bridge-request', 'body-read']);
 });
@@ -399,10 +420,10 @@ test('独立したcode段落と前後の日本語段落から完全一致IDを�
     `前の日本語段落\n${THREAD_A}\n後の日本語段落`);
   h.document.root.append(completedTurn);
   const matched = await matchAfterBridge!(async () => ({
-    ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A, THREAD_B] },
+    ...candidateResponse([THREAD_A, THREAD_B]),
   }), () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1', conversationId: 'owner' }),
   'target-1', 'owner', notice);
-  assert.deepEqual(matched, { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A, THREAD_B] });
+  assert.deepEqual(matchSummary(matched), { status: 'ready', connectionId: 'connection-A', threadIds: [THREAD_A], candidateThreadIds: [THREAD_A, THREAD_B] });
 });
 
 test('Bridge照会待ちにSPA会話が切り替わったら本文を読まない', async () => {
@@ -420,7 +441,7 @@ test('Bridge照会待ちにSPA会話が切り替わったら本文を読まな�
   const matched = await matchAfterBridge!(async () => {
     order.push('bridge-read');
     h.window.location.pathname = '/c/other';
-    return { ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A] } };
+    return candidateResponse([THREAD_A]);
   }, () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1',
     conversationId: h.window.location.pathname === '/c/owner' ? 'owner' : 'other' }),
   'target-1', 'owner', notice);
@@ -440,7 +461,7 @@ test('hidden assistant content and UI buttons are not searched', async () => {
   answerBody.append(new FakeElement('span', { hidden: '' }, THREAD_A), new FakeElement('button', {}, THREAD_B));
   h.document.root.append(completedTurn);
   const result = await matchAfterBridge!(async () => ({
-    ok: true, data: { connectionId: 'connection-A', threadIds: [THREAD_A, THREAD_B] },
+    ...candidateResponse([THREAD_A, THREAD_B]),
   }), () => ({ document: h.document, pathname: h.window.location.pathname, targetId: 'target-1', conversationId: 'owner' }),
   'target-1', 'owner', notice);
   assert.deepEqual(result, { status: 'skipped', reason: 'no-matching-ids' });

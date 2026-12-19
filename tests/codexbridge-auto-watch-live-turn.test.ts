@@ -46,6 +46,7 @@ function background(threads: readonly CodexBridgeThread[] = [liveThread()]) {
   let runningOnlyCalls = 0;
   const resolveAccess = async () => ({
     connectionId: 'connection-A',
+    generation: 1,
     readStatus: async (requestedTargetId: string, requestedThreadId: string): Promise<CodexBridgeThreadStatus> => ({
       targetId: requestedTargetId, threadId: requestedThreadId, state: 'in_progress', currentExecution: null,
       lastTurn: { turnId, status: 'in_progress', category: null, evidence: 'live', reason: null,
@@ -73,7 +74,7 @@ test('完了済みhistorical lastTurnをcurrent live Turn IDとして候補に�
   assert.equal((await h.auto.setEnabled(targetId, ownerTabId, conversationId, true)).ok, true);
   const candidates = await h.auto.getRunningCandidates(targetId, ownerTabId, conversationId,
     'answer-turn', 'assistant-message');
-  assert.deepEqual(candidates, { ok: true, data: { connectionId: 'connection-A', threads: [] } });
+  assert.deepEqual(candidates, { ok: true, data: { connectionId: 'connection-A', generation: 1, threads: [] } });
 });
 
 test('回答本文のlive Turn IDだけで同一canonical threadを登録し、linked live turnを使う', async () => {

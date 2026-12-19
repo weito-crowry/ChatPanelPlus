@@ -458,7 +458,7 @@ export function CodexBridgeWatchPanel({
         <span>{listIsCurrent && !listFailure ? `${currentItems.length}件` : '—'}</span>
       </div>
       <CodexBridgeAutoWatchControl targetId={target?.id ?? null} targetName={target?.name ?? null}
-        conversationId={conversationId} watchingThreadCount={autoWatchCount} />
+        conversationId={conversationId} routeGeneration={routeGeneration} watchingThreadCount={autoWatchCount} />
       {selectedWatch
         ? <button type="button" className="codex-bridge-button" onClick={() => { void stopWatch(selectedWatch); }}
           disabled={!listAvailable || busyKey !== ''}>

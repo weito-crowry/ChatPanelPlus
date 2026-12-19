@@ -11,6 +11,10 @@ export const CODEX_BRIDGE_THREAD_MONITOR_ALARM = 'chatPanelPlus.codexBridgeThrea
 export const CODEX_BRIDGE_THREAD_MONITOR_MINUTES = 0.5;
 export const CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY = 'chatPanelPlus.codexBridgeAutoWatch.v1';
 export const CODEX_BRIDGE_AUTO_WATCH_ALARM = 'chatPanelPlus.codexBridgeAutoWatch.poll';
+export const CODEX_BRIDGE_AUTO_WATCH_COMPLETION_JOBS_STORAGE_KEY = 'chatPanelPlus.codexBridgeAutoWatchCompletionJobs.v1';
+export const CODEX_BRIDGE_AUTO_WATCH_COMPLETION_ALARM = 'chatPanelPlus.codexBridgeAutoWatchCompletionJobs.retry';
+export const CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS = 'CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS' as const;
+export const CODEX_BRIDGE_AUTO_WATCH_COMPLETION_TTL_MS = 10 * 60_000;
 export const CODEX_BRIDGE_AUTO_WATCH_THREAD_IDS_LIMIT = 32;
 export const CODEX_BRIDGE_AUTO_WATCH_BRIDGE_CANDIDATE_IDS_LIMIT = 1_000;
 export const CODEX_BRIDGE_AUTO_WATCH_BRIDGE_CANDIDATE_CHARS_LIMIT = 65_536;
@@ -155,6 +159,7 @@ export const CODEX_BRIDGE_AUTO_WATCH_REGISTRATION_REASONS = [
   'owner-claim-other-tab', 'owner-claim-recovering', 'owner-claim-storage-error',
   'owner-state-unavailable', 'auto-watch-disabled', 'connection-unavailable', 'connection-changed',
   'generation-changed', 'owner-tab-unavailable', 'bridge-read-failed', 'candidate-no-longer-live', 'workflow-child-excluded',
+  'candidate-turn-unavailable', 'candidate-generation-unavailable', 'completion-job-capacity', 'completion-job-storage-error', 'completion-job-expired', 'completion-job-not-found', 'target-unavailable',
   'explicit-skip', 'already-watching-same-owner', 'already-watching-different-owner',
   'already-watching-ownerless', 'watch-limit', 'start-watch-connection-unavailable',
   'start-watch-connection-changed', 'start-watch-owner-unavailable', 'start-watch-owner-conflict',
@@ -166,9 +171,19 @@ export type CodexBridgeAutoWatchRegistrationOutcome = Readonly<{
   reason: CodexBridgeAutoWatchRegistrationReason;
   count: number;
 }>;
+export type CodexBridgeAutoWatchCompletionJobStatus = 'pending' | 'running' | 'retry_wait' | 'complete' | 'cancelled' | 'expired';
+export type CodexBridgeAutoWatchRegistrationStage = 'candidate-request' | 'queue-wait' | 'owner-recheck' | 'target-check' | 'running-snapshot' | 'connection-recheck' | 'watch-start' | 'persistence';
 export type CodexBridgeAutoWatchRegistrationResult = Readonly<{
   registeredCount: number;
   outcomes: readonly CodexBridgeAutoWatchRegistrationOutcome[];
+  accepted?: boolean;
+  jobStatus?: CodexBridgeAutoWatchCompletionJobStatus;
+  attempt?: number;
+  nextRetryAt?: number | null;
+  lastFailure?: string | null;
+  correlationId?: string;
+  stage?: CodexBridgeAutoWatchRegistrationStage;
+  elapsedMs?: number;
 }>;
 
 export type CodexBridgeWatchTurnChange = 'baseline' | 'same' | 'advanced' | 'gap' | 'unknown';
@@ -240,10 +255,12 @@ export type CodexBridgeAutoWatchMessage =
   | Readonly<{ type: typeof CODEX_BRIDGE_AUTO_WATCH_GET; targetId: string; conversationId: string }>
   | Readonly<{ type: typeof CODEX_BRIDGE_AUTO_WATCH_SET; targetId: string; conversationId: string; enabled: boolean }>
   | Readonly<{ type: typeof CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES; targetId: string; conversationId: string;
-    turnKey: string; assistantMessageId: string }>
+    turnKey: string; assistantMessageId: string; correlationId: string; detectedAt: number }>
   | Readonly<{ type: typeof CODEX_BRIDGE_AUTO_WATCH_COMPLETED; targetId: string; candidateConnectionId: string;
-    conversationId: string; turnKey: string; assistantMessageId: string; threadIds: readonly string[];
-    expectedTurns?: readonly CodexBridgeAutoWatchExpectedTurn[] }>;
+    candidateGeneration: number; correlationId: string; detectedAt: number; conversationId: string; turnKey: string;
+    assistantMessageId: string; threadIds: readonly string[]; expectedTurns: readonly CodexBridgeAutoWatchExpectedTurn[] }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS; targetId: string; candidateConnectionId: string;
+    conversationId: string; turnKey: string; assistantMessageId: string; correlationId: string }>;
 
 export type CodexBridgeAutoWatchExpectedTurn = Readonly<{ threadId: string; turnId: string }>;
 
@@ -256,6 +273,7 @@ export type CodexBridgeAutoWatchCandidateRequest = Extract<CodexBridgeAutoWatchM
 export type CodexBridgeAutoWatchCandidateThread = Readonly<{ threadId: string; turnId: string }>;
 export type CodexBridgeAutoWatchCandidateData = Readonly<{
   connectionId: string | null;
+  generation: number | null;
   threads: readonly CodexBridgeAutoWatchCandidateThread[];
 }>;
 
@@ -270,7 +288,7 @@ export type CodexBridgeWatchResponse<T = undefined> =
   | Readonly<{ ok: true; data: T }>
   | Readonly<{ ok: false; reason: 'invalid-request' | 'watch-limit' | 'connection-unavailable' | 'storage-error'
     | 'owner-unavailable' | 'owner-conflict' | 'auto-owner-conflict' | 'target-unavailable'
-    | CodexBridgeAutoWatchFailure }>;
+    | CodexBridgeAutoWatchFailure | CodexBridgeAutoWatchRegistrationReason }>;
 
 export function isCodexBridgeWatchFetchOutcome(value: unknown): value is CodexBridgeWatchFetchOutcome {
   return typeof value === 'string' && [
