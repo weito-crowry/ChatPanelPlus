@@ -74,6 +74,7 @@ export type CodexBridgeTerminalEvent = Readonly<{
 }>;
 
 export type CodexBridgeWorkflowTerminalRecord = Readonly<{
+  threadId?: string | null;
   taskKind: string | null;
   workflowId: string | null;
   runId: string | null;
@@ -354,7 +355,8 @@ function isWorkflowTerminalRecord(value: unknown): value is CodexBridgeWorkflowT
   const record = value as Record<string, unknown>;
   const nullableField = (key: string, maximum: number): boolean => record[key] === null
     || isBoundedIdentifier(record[key], maximum);
-  return nullableField('taskKind', 80) && nullableField('workflowId', 512) && nullableField('runId', 512)
+  return (record.threadId === undefined || nullableField('threadId', 512)) && nullableField('taskKind', 80)
+    && nullableField('workflowId', 512) && nullableField('runId', 512)
     && nullableField('turnId', 512) && nullableField('workflowLifecycle', 80)
     && nullableField('businessStatus', 80) && (record.terminalVerified === null || typeof record.terminalVerified === 'boolean')
     && (record.needsReconciliation === null || typeof record.needsReconciliation === 'boolean')

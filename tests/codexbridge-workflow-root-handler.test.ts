@@ -29,20 +29,21 @@ function terminalEvent(): CodexBridgeTerminalEvent {
 }
 
 function terminalStatus(): CodexBridgeThreadStatus {
-  const common = {
-    workflowId, runId, workflowLifecycle: 'succeeded', businessStatus: 'READY_FOR_REVIEW',
-    terminalVerified: true, terminalEvidenceSource: 'persisted_workflow_run', needsReconciliation: false,
-  };
   const currentExecution = {
-    ...common, taskKind: 'workflow_root', turnId, state: 'idle', evidence: 'persisted', reason: null,
+    threadId, turnId, taskKind: 'workflow_root', workflowId, runId,
+    workflowLifecycle: 'succeeded', businessStatus: 'READY_FOR_REVIEW',
+    terminalVerified: true, terminalEvidenceSource: 'persisted_workflow_run',
+    state: 'completed', evidence: 'persisted', reason: null,
     observedAt: null, needsAttention: false,
   };
   const lastTurn = {
-    ...common, taskKind: 'workflow_root', turnId, status: 'completed', category: null, evidence: 'persisted',
+    turnId, status: 'completed', category: null, evidence: 'persisted',
+    terminalVerified: true, terminalEvidenceSource: 'persisted_workflow_run',
     reason: null, observedAt: null, needsAttention: false,
   };
   return {
-    ...common, targetId: 'target-root', threadId, turnId, state: 'idle', evidence: 'persisted',
+    targetId: 'target-root', threadId, responseThreadId: threadId, turnId, state: 'completed',
+    terminalVerified: true, terminalEvidenceSource: 'persisted_workflow_run',
     latestAgentMessage: 'Recovered after restart 🙂', currentExecution, lastTurn, needsAttention: false,
   } as unknown as CodexBridgeThreadStatus;
 }
@@ -107,8 +108,8 @@ const trustedSender = {
   url: 'https://chatgpt.com/c/test', tab: { id: 4, url: 'https://chatgpt.com/c/test' },
 };
 
-test('cache hit serves exact message while Bridge status reads are unavailable', async () => {
-  const h = makeHandler({ cached: 'cached terminal 🙂' });
+test('cache hit serves exact message while Bridge is offline without attempting a status read', async () => {
+  const h = makeHandler({ cached: 'cached terminal 🙂', readStatus: true, statusFailure: true });
   assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: h.event.eventId }, trustedSender), {
     ok: true, data: { status: 'retrieved', text: 'cached terminal 🙂', completeness: 'confirmed' },
   });

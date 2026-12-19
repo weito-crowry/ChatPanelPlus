@@ -169,6 +169,7 @@ export type CodexBridgeWorkflowAttributes = Readonly<{
 }>;
 
 export type CodexBridgeObservation = CodexBridgeWorkflowAttributes & Readonly<{
+  threadId?: string | null;
   turnId: string | null;
   state: string | null;
   evidence: string | null;
@@ -178,6 +179,7 @@ export type CodexBridgeObservation = CodexBridgeWorkflowAttributes & Readonly<{
 }>;
 
 export type CodexBridgeLastTurn = CodexBridgeWorkflowAttributes & Readonly<{
+  threadId?: string | null;
   turnId: string | null;
   status: 'completed' | 'failed' | 'interrupted' | 'in_progress' | 'unknown' | null;
   category: string | null;
@@ -207,6 +209,7 @@ export type CodexBridgeThreadPage = Readonly<{
 export type CodexBridgeThreadStatus = CodexBridgeWorkflowAttributes & Readonly<{
   targetId: string;
   threadId: string;
+  responseThreadId?: string | null;
   turnId?: string | null;
   state: string | null;
   evidence?: string | null;

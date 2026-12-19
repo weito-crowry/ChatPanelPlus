@@ -37,52 +37,84 @@ function clientFor(status: Record<string, unknown>) {
   };
 }
 
-test('codex_status preserves Workflow Root IDs, verified terminal metadata and raw message at all response layers', async () => {
-  const message = '  そのまま🙂\n';
+test('codex_status parses the real Workflow Root contract with IDs only on current_execution', async () => {
+  const message = '  B1 business_failure ended BLOCKED / run-c275739d148349dfa970d11df3e828c5  ';
   const { client, requests } = clientFor({
     thread_id: threadId,
     turn_id: turnId,
-    workflow_id: workflowId,
-    run_id: runId,
-    status: 'succeeded',
-    business_status: 'READY_FOR_REVIEW',
-    evidence: 'persisted',
+    state: 'failed',
+    latest_agent_message: message,
     terminal_verified: true,
     terminal_evidence_source: 'persisted_workflow_run',
-    latest_agent_message: message,
     current_execution: {
-      turn_id: turnId, task_kind: 'workflow_root', workflow_id: workflowId, run_id: runId,
-      status: 'succeeded', business_status: 'READY_FOR_REVIEW', evidence: 'persisted',
-      terminal_verified: true, terminal_evidence_source: 'persisted_workflow_run', state: 'idle',
+      thread_id: threadId, turn_id: turnId, task_kind: 'workflow_root', workflow_id: workflowId, run_id: runId,
+      status: 'succeeded', state: 'failed', business_status: 'BLOCKED', evidence: 'persisted',
+      terminal_verified: true, terminal_evidence_source: 'persisted_workflow_run',
     },
     last_turn: {
-      turn_id: turnId, task_kind: 'workflow_root', workflow_id: workflowId, run_id: runId,
-      status: 'completed', evidence: 'persisted', terminal_verified: true,
+      turn_id: turnId, status: 'failed', evidence: 'persisted', terminal_verified: true,
       terminal_evidence_source: 'persisted_workflow_run',
     },
     needs_attention: true,
   });
   const status = await client.readStatus(targetId, threadId);
+  assert.equal(status.responseThreadId, threadId);
   assert.equal(status.turnId, turnId);
-  assert.equal(status.workflowId, workflowId);
-  assert.equal(status.runId, runId);
-  assert.equal(status.workflowLifecycle, 'succeeded');
-  assert.equal(status.businessStatus, 'READY_FOR_REVIEW');
+  assert.equal(status.state, 'failed');
+  assert.equal(status.workflowId, undefined);
+  assert.equal(status.runId, undefined);
+  assert.equal(status.workflowLifecycle, undefined);
+  assert.equal(status.businessStatus, undefined);
   assert.equal(status.terminalVerified, true);
   assert.equal(status.terminalEvidenceSource, 'persisted_workflow_run');
-  assert.equal(status.evidence, 'persisted');
+  assert.equal(status.evidence, undefined);
   assert.equal(status.latestAgentMessage, message);
+  assert.equal(status.currentExecution?.threadId, threadId);
   assert.equal(status.currentExecution?.workflowId, workflowId);
   assert.equal(status.currentExecution?.runId, runId);
   assert.equal(status.currentExecution?.workflowLifecycle, 'succeeded');
+  assert.equal(status.currentExecution?.state, 'failed');
+  assert.equal(status.currentExecution?.businessStatus, 'BLOCKED');
   assert.equal(status.currentExecution?.terminalVerified, true);
-  assert.equal(status.lastTurn?.workflowId, workflowId);
-  assert.equal(status.lastTurn?.runId, runId);
+  assert.equal(status.lastTurn?.workflowId, undefined);
+  assert.equal(status.lastTurn?.runId, undefined);
+  assert.equal(status.lastTurn?.taskKind, undefined);
   assert.equal(status.lastTurn?.turnId, turnId);
+  assert.equal(status.lastTurn?.status, 'failed');
+  assert.equal(status.lastTurn?.evidence, 'persisted');
   assert.equal(status.lastTurn?.terminalEvidenceSource, 'persisted_workflow_run');
   assert.equal(status.needsAttention, true);
   assert.deepEqual(requests.filter((request) => request.method === 'tools/call').map((request) =>
     (request.params as { name: string }).name), ['codex_status']);
+});
+
+test('a Workflow Root rejects mismatched optional layer identities and a missing top-level thread identity', async (t) => {
+  const valid = {
+    thread_id: threadId, turn_id: turnId, state: 'completed', latest_agent_message: 'ready',
+    terminal_verified: true, terminal_evidence_source: 'persisted_workflow_run',
+    current_execution: {
+      thread_id: threadId, turn_id: turnId, task_kind: 'workflow_root', workflow_id: workflowId, run_id: runId,
+      status: 'succeeded', state: 'completed', business_status: 'READY_FOR_REVIEW', evidence: 'persisted',
+      terminal_verified: true, terminal_evidence_source: 'persisted_workflow_run',
+    },
+    last_turn: { turn_id: turnId, status: 'completed', evidence: 'persisted', terminal_verified: true,
+      terminal_evidence_source: 'persisted_workflow_run' },
+  };
+  const mismatches = [
+    ['optional top workflow ID', { workflow_id: 'f566e906-cd1d-409e-b74c-8b0ed9485119' }],
+    ['optional last-turn run ID', { last_turn: { ...valid.last_turn, run_id: 'run-abcdef0123456789abcdef0123456789' } }],
+    ['optional last-turn task kind', { last_turn: { ...valid.last_turn, task_kind: 'workflow_child' } }],
+    ['current lifecycle alias', { current_execution: { ...valid.current_execution, workflow_lifecycle: 'failed' } }],
+    ['nested thread ID', { current_execution: { ...valid.current_execution, thread_id: 'other-thread' } }],
+  ] as const;
+  for (const [name, override] of mismatches) await t.test(name, async () => {
+    const { client } = clientFor({ ...valid, ...override });
+    await assert.rejects(client.readStatus(targetId, threadId), (error: unknown) =>
+      error instanceof McpTransportError && error.code === 'protocol-error');
+  });
+  const { client } = clientFor({ ...valid, thread_id: undefined });
+  await assert.rejects(client.readStatus(targetId, threadId), (error: unknown) =>
+    error instanceof McpTransportError && error.code === 'protocol-error');
 });
 
 test('old Bridge status remains parseable when Workflow Root attributes are absent', async () => {

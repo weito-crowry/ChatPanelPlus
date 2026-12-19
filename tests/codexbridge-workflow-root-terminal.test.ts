@@ -53,50 +53,87 @@ type StatusOptions = Readonly<{
   latestAgentMessage?: string | null;
   terminalVerified?: boolean;
   evidenceSource?: string;
+  responseTerminalVerified?: boolean;
+  lastTerminalVerified?: boolean;
+  responseEvidenceSource?: string;
+  lastEvidenceSource?: string;
   workflowId?: string;
-  currentWorkflowId?: string;
   runId?: string;
+  currentWorkflowId?: string;
   currentRunId?: string;
+  responseWorkflowId?: string | null;
+  responseRunId?: string | null;
+  lastWorkflowId?: string | null;
+  lastRunId?: string | null;
+  responseTaskKind?: string | null;
+  lastTaskKind?: string | null;
+  responseLifecycle?: string | null;
+  lastLifecycle?: string | null;
   responseTurnId?: string;
   currentTurnId?: string;
   lastTurnId?: string;
+  responseThreadId?: string | null;
+  currentThreadId?: string | null;
+  responseState?: string | null;
   currentState?: string | null;
   needsReconciliation?: boolean;
-  rootTaskKind?: string | null;
+  rootTaskKind?: string;
   withProof?: boolean;
 }>;
 
 function workflowStatus(options: StatusOptions = {}): CodexBridgeThreadStatus {
+  const rootWorkflowId = options.workflowId ?? workflowId;
+  const rootRunId = options.runId ?? runId;
+  const rootThreadId = `${CODEX_BRIDGE_WORKFLOW_ROOT_THREAD_PREFIX}${rootWorkflowId}`;
+  const rootTurnId = `${CODEX_BRIDGE_WORKFLOW_ROOT_TURN_PREFIX}${rootRunId}`;
   const lifecycle = options.lifecycle ?? 'succeeded';
   const businessStatus = options.businessStatus === undefined ? 'READY_FOR_REVIEW' : options.businessStatus;
-  const terminalVerified = options.terminalVerified ?? true;
-  const evidenceSource = options.evidenceSource ?? 'persisted_workflow_run';
+  const defaultState = lifecycle === 'succeeded'
+    ? (['BLOCKED', 'FAILED', 'FAIL', 'INTERRUPTED', 'REJECTED', 'UNKNOWN'].includes(businessStatus?.toUpperCase() ?? '')
+      ? 'failed' : 'completed')
+    : lifecycle === 'interrupted' ? 'interrupted' : lifecycle === 'running' ? 'in_progress' : 'failed';
+  const state = options.responseState === undefined ? defaultState : options.responseState;
   const withProof = options.withProof ?? true;
-  const common = (overrides: Record<string, unknown> = {}) => ({
-    taskKind: 'workflow_root', workflowId, runId, workflowLifecycle: lifecycle, businessStatus,
-    ...(withProof ? { terminalVerified, terminalEvidenceSource: evidenceSource } : {}),
-    ...(options.needsReconciliation ? { needsReconciliation: true } : {}),
-    ...overrides,
-  });
+  const terminalProof = (verified: boolean, source: string) => withProof
+    ? { terminalVerified: verified, terminalEvidenceSource: source } : {};
+  const needsReconciliation = options.needsReconciliation ? { needsReconciliation: true } : {};
   const currentExecution = {
-    turnId: options.currentTurnId ?? turnId,
-    state: options.currentState === undefined ? 'idle' : options.currentState,
+    threadId: options.currentThreadId === undefined ? rootThreadId : options.currentThreadId,
+    turnId: options.currentTurnId ?? rootTurnId,
+    state: options.currentState === undefined ? state : options.currentState,
     evidence: 'persisted', reason: null, observedAt: null, needsAttention: true,
-    ...common({ workflowId: options.currentWorkflowId ?? workflowId, runId: options.currentRunId ?? runId }),
+    taskKind: options.rootTaskKind ?? 'workflow_root',
+    workflowId: options.currentWorkflowId ?? rootWorkflowId,
+    runId: options.currentRunId ?? rootRunId,
+    workflowLifecycle: lifecycle,
+    businessStatus,
+    ...terminalProof(options.terminalVerified ?? true, options.evidenceSource ?? 'persisted_workflow_run'),
+    ...needsReconciliation,
   };
   const lastTurn = {
-    turnId: options.lastTurnId ?? turnId,
-    status: options.turnStatus ?? 'completed', category: null, evidence: 'persisted', reason: null,
+    turnId: options.lastTurnId ?? rootTurnId,
+    status: options.turnStatus ?? state, category: null, evidence: 'persisted', reason: null,
     observedAt: null, needsAttention: true,
-    ...common(),
+    ...terminalProof(options.lastTerminalVerified ?? options.terminalVerified ?? true,
+      options.lastEvidenceSource ?? options.evidenceSource ?? 'persisted_workflow_run'),
+    ...needsReconciliation,
+    ...(options.lastWorkflowId === undefined ? {} : { workflowId: options.lastWorkflowId }),
+    ...(options.lastRunId === undefined ? {} : { runId: options.lastRunId }),
+    ...(options.lastTaskKind === undefined ? {} : { taskKind: options.lastTaskKind }),
+    ...(options.lastLifecycle === undefined ? {} : { workflowLifecycle: options.lastLifecycle }),
   };
   return {
-    targetId, threadId, turnId: options.responseTurnId ?? turnId, state: 'idle', evidence: 'persisted',
+    targetId, threadId: rootThreadId, responseThreadId: options.responseThreadId === undefined ? rootThreadId : options.responseThreadId,
+    turnId: options.responseTurnId ?? rootTurnId, state, evidence: null,
     latestAgentMessage: options.latestAgentMessage === undefined ? 'Workflow done 🙂\n' : options.latestAgentMessage,
     currentExecution, lastTurn, needsAttention: true,
-    ...(options.rootTaskKind === null ? {} : { ...common({ taskKind: options.rootTaskKind ?? 'workflow_root' }) }),
-    ...(options.workflowId ? { workflowId: options.workflowId } : { workflowId }),
-    ...(options.runId ? { runId: options.runId } : { runId }),
+    ...terminalProof(options.responseTerminalVerified ?? options.terminalVerified ?? true,
+      options.responseEvidenceSource ?? options.evidenceSource ?? 'persisted_workflow_run'),
+    ...needsReconciliation,
+    ...(options.responseWorkflowId === undefined ? {} : { workflowId: options.responseWorkflowId }),
+    ...(options.responseRunId === undefined ? {} : { runId: options.responseRunId }),
+    ...(options.responseTaskKind === undefined ? {} : { taskKind: options.responseTaskKind }),
+    ...(options.responseLifecycle === undefined ? {} : { workflowLifecycle: options.responseLifecycle }),
   } as unknown as CodexBridgeThreadStatus;
 }
 
@@ -128,7 +165,7 @@ function monitorHarness(initial: CodexBridgeThreadStatus, options: {
     onTerminalEventSaved: options.onTerminalEventSaved,
   });
   return {
-    monitor, storage, alarms,
+    monitor, storage, alarms, threadId: initial.threadId,
     setStatus(value: CodexBridgeThreadStatus) { status = value; },
     setFailure(value: Error | null) { failure = value; },
     advance(ms: number) { now += ms; },
@@ -137,7 +174,7 @@ function monitorHarness(initial: CodexBridgeThreadStatus, options: {
 }
 
 async function startAndFinish(h: ReturnType<typeof monitorHarness>, terminal = workflowStatus()) {
-  const started = await h.monitor.startWatch(targetId, threadId);
+  const started = await h.monitor.startWatch(targetId, h.threadId);
   assert.equal(started.ok, true);
   h.setStatus(terminal);
   h.advance(30_000);
@@ -222,8 +259,18 @@ test('unverified, reconciliating, unknown, mismatched, running, and old-Bridge r
     { name: 'source mismatch', status: workflowStatus({ evidenceSource: 'live' }) },
     { name: 'workflow ID mismatch', status: workflowStatus({ currentWorkflowId: 'f566e906-cd1d-409e-b74c-8b0ed9485119' }) },
     { name: 'run ID mismatch', status: workflowStatus({ currentRunId: 'run-abcdef0123456789abcdef0123456789' }) },
+    { name: 'optional response workflow ID mismatch', status: workflowStatus({ responseWorkflowId: 'f566e906-cd1d-409e-b74c-8b0ed9485119' }) },
+    { name: 'optional response run ID mismatch', status: workflowStatus({ responseRunId: 'run-abcdef0123456789abcdef0123456789' }) },
+    { name: 'optional last-turn workflow ID mismatch', status: workflowStatus({ lastWorkflowId: 'f566e906-cd1d-409e-b74c-8b0ed9485119' }) },
+    { name: 'optional last-turn run ID mismatch', status: workflowStatus({ lastRunId: 'run-abcdef0123456789abcdef0123456789' }) },
+    { name: 'optional response Root kind mismatch', status: workflowStatus({ responseTaskKind: 'workflow_child' }) },
+    { name: 'optional last-turn lifecycle mismatch', status: workflowStatus({ lastLifecycle: 'failed' }) },
+    { name: 'optional response thread mismatch', status: workflowStatus({ responseThreadId: 'other-thread' }) },
+    { name: 'current execution thread mismatch', status: workflowStatus({ currentThreadId: 'other-thread' }) },
     { name: 'response turn mismatch', status: workflowStatus({ responseTurnId: 'codexbridge-workflow-turn:v1:run-abcdef0123456789abcdef0123456789' }) },
     { name: 'last turn mismatch', status: workflowStatus({ lastTurnId: 'codexbridge-workflow-turn:v1:run-abcdef0123456789abcdef0123456789' }) },
+    { name: 'top and nested state mismatch', status: workflowStatus({ responseState: 'completed', currentState: 'failed', turnStatus: 'failed' }) },
+    { name: 'last status conflicts with mapped lifecycle', status: workflowStatus({ turnStatus: 'failed' }) },
     { name: 'execution still running', status: workflowStatus({ currentState: 'running' }) },
     { name: 'needs reconciliation', status: workflowStatus({ needsReconciliation: true }) },
     { name: 'unknown lifecycle', status: workflowStatus({ lifecycle: 'unknown' }) },

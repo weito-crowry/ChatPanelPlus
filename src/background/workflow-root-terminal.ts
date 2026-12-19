@@ -26,11 +26,13 @@ export type VerifiedWorkflowRootTerminal = Readonly<{
 
 function evidenceRecord(
   attributes: CodexBridgeWorkflowAttributes,
+  threadId: string | null | undefined,
   turnId: string | null | undefined,
   evidence: string | null | undefined,
   state: string | null | undefined,
 ): CodexBridgeWorkflowTerminalRecord {
   return {
+    threadId: threadId ?? null,
     taskKind: attributes.taskKind ?? null,
     workflowId: attributes.workflowId ?? null,
     runId: attributes.runId ?? null,
@@ -56,11 +58,12 @@ export function workflowTerminalProjection(status: CodexBridgeThreadStatus): Cod
   ));
   if (!hasWorkflowData) return undefined;
   return {
-    response: evidenceRecord(status, status.turnId, status.evidence, status.state),
+    response: evidenceRecord(status, status.responseThreadId, status.turnId, status.evidence, status.state),
     currentExecution: currentExecution
-      ? evidenceRecord(currentExecution, currentExecution.turnId, currentExecution.evidence, currentExecution.state) : null,
+      ? evidenceRecord(currentExecution, currentExecution.threadId, currentExecution.turnId,
+        currentExecution.evidence, currentExecution.state) : null,
     lastTurn: lastTurn
-      ? evidenceRecord(lastTurn, lastTurn.turnId, lastTurn.evidence, lastTurn.status) : null,
+      ? evidenceRecord(lastTurn, lastTurn.threadId, lastTurn.turnId, lastTurn.evidence, lastTurn.status) : null,
   };
 }
 
@@ -72,12 +75,14 @@ function anyWorkflowRoot(projection: CodexBridgeWorkflowTerminalProjection | nul
 function mappedTurnStatus(lifecycle: string, businessStatus: string | null, lastTurnStatus: string | null):
   CodexBridgeTerminalEvent['status'] | null {
   const normalized = lifecycle.toLowerCase();
-  const businessFailure = businessStatus?.toUpperCase() === 'BLOCKED';
-  if (normalized === 'succeeded' || normalized === 'completed') {
+  const businessFailure = ['BLOCKED', 'FAILED', 'FAIL', 'INTERRUPTED', 'REJECTED', 'UNKNOWN']
+    .includes(businessStatus?.toUpperCase() ?? '');
+  if (normalized === 'succeeded') {
     if (lastTurnStatus === 'completed' && !businessFailure) return 'completed';
     if (lastTurnStatus === 'failed' && businessFailure) return 'failed';
     return null;
   }
+  if (normalized === 'completed') return lastTurnStatus === 'completed' && !businessFailure ? 'completed' : null;
   if (normalized === 'failed' || normalized === 'timed_out') return lastTurnStatus === 'failed' ? 'failed' : null;
   if (normalized === 'interrupted') return lastTurnStatus === 'interrupted' ? 'interrupted' : null;
   return null;
@@ -104,29 +109,29 @@ export function verifyWorkflowRootTerminal(
 ): VerifiedWorkflowRootTerminal | null {
   if (!projection?.currentExecution || !projection.lastTurn) return null;
   const { response, currentExecution, lastTurn } = projection;
-  const workflowId = response.workflowId;
-  const runId = response.runId;
+  const workflowId = currentExecution.workflowId;
+  const runId = currentExecution.runId;
   if (!isWorkflowId(workflowId) || !isWorkflowRunId(runId)
     || threadId !== `${CODEX_BRIDGE_WORKFLOW_ROOT_THREAD_PREFIX}${workflowId}`
     || turnId !== `${CODEX_BRIDGE_WORKFLOW_ROOT_TURN_PREFIX}${runId}`) return null;
   const records = [response, currentExecution, lastTurn];
-  if (currentExecution.taskKind !== 'workflow_root'
-    || [response, lastTurn].some((record) => record.taskKind !== null && record.taskKind !== 'workflow_root')
-    || !records.every((record) => record.workflowId === workflowId
-    && record.runId === runId && record.turnId === turnId && record.terminalVerified === true
-    && record.terminalEvidenceSource === 'persisted_workflow_run')
-    || records.some((record) => record.needsReconciliation === true)) return null;
-  if (lastTurn.evidence?.toLowerCase() !== 'persisted'
+  if (response.threadId !== threadId || currentExecution.taskKind !== 'workflow_root'
+    || records.some((record) => record.threadId !== null && record.threadId !== threadId)
+    || records.some((record) => record.turnId !== turnId || record.terminalVerified !== true
+      || record.terminalEvidenceSource !== 'persisted_workflow_run' || record.needsReconciliation === true)
+    || records.some((record) => (record.workflowId !== null && record.workflowId !== workflowId)
+      || (record.runId !== null && record.runId !== runId)
+      || (record.taskKind !== null && record.taskKind !== 'workflow_root'))
+    || currentExecution.evidence?.toLowerCase() !== 'persisted' || lastTurn.evidence?.toLowerCase() !== 'persisted'
     || (response.evidence !== null && response.evidence.toLowerCase() !== 'persisted')) return null;
   const workflowLifecycle = currentExecution.workflowLifecycle;
   if (!isWorkflowLifecycle(workflowLifecycle)) return null;
-  if ([response, lastTurn].some((record) => record.workflowLifecycle !== null
-    && record.workflowLifecycle !== workflowLifecycle)) return null;
-  const businessStatuses = records.map((record) => record.businessStatus).filter((value): value is string => value !== null);
-  if (businessStatuses.some((value) => value !== businessStatuses[0])) return null;
-  const businessStatus = businessStatuses[0] ?? null;
+  const businessStatus = currentExecution.businessStatus;
+  if (records.some((record) => (record.workflowLifecycle !== null && record.workflowLifecycle !== workflowLifecycle)
+    || (record.businessStatus !== null && record.businessStatus !== businessStatus))) return null;
   const result = mappedTurnStatus(workflowLifecycle, businessStatus, lastTurn.state);
-  if (!result || records.some((record) => hasExecutionConflict(record, result))) return null;
+  if (!result || records.some((record) => record.state?.toLowerCase() !== result
+    || hasExecutionConflict(record, result))) return null;
   return {
     status: result, taskKind: 'workflow_root', workflowId, runId,
     workflowLifecycle, businessStatus, terminalEvidenceSource: 'persisted_workflow_run',
@@ -157,7 +162,9 @@ export function workflowTerminalMessage(
   if (isValidWorkflowTerminalMessage(status.latestAgentMessage)) return status.latestAgentMessage;
   if (terminal.workflowLifecycle === 'timed_out') return 'Workflowがタイムアウトしました。';
   if (terminal.status === 'interrupted') return 'Workflowが中断されました。';
-  if (terminal.businessStatus?.toUpperCase() === 'BLOCKED' && terminal.status === 'failed') {
+  if (['BLOCKED', 'FAILED', 'FAIL', 'INTERRUPTED', 'REJECTED', 'UNKNOWN']
+    .includes(terminal.businessStatus?.toUpperCase() ?? '') && terminal.status === 'failed'
+    && terminal.workflowLifecycle === 'succeeded') {
     return 'Workflowが業務失敗で終了しました。';
   }
   if (terminal.status === 'completed') return 'Workflowが正常終了しました。';
