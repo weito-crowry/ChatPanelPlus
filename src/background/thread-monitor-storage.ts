@@ -142,6 +142,19 @@ export class CodexBridgeThreadMonitorStorage {
     return this.withStorage(async () => (await this.read()).events);
   }
 
+  async listSnapshot(ownerConversationId: string): Promise<Readonly<{
+    items: readonly CodexBridgeWatchSnapshot[];
+    events: readonly CodexBridgeTerminalEvent[];
+  }>> {
+    return this.withStorage(async () => {
+      const snapshot = await this.read();
+      return {
+        items: snapshot.items.filter((item) => item.ownerConversationId === ownerConversationId),
+        events: snapshot.events.filter((event) => event.ownerConversationId === ownerConversationId),
+      };
+    });
+  }
+
   async readEvent(eventId: string): Promise<CodexBridgeTerminalEvent | null> {
     return this.withStorage(async () => (await this.read()).events.find((event) => event.eventId === eventId) ?? null);
   }

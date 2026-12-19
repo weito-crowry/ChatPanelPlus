@@ -20,6 +20,7 @@ import { codexBridgeTerminalHoldReason, detectCodexBridgeTerminalStatus } from '
 import { verifyWorkflowRootTerminal, workflowTerminalMessage } from './workflow-root-terminal.ts';
 import { refreshMissingCodexBridgeWatches } from './thread-monitor-running-snapshot.ts';
 import { selectDueWatchPolls } from './thread-monitor-refresh.ts';
+import { CodexBridgeForegroundRefreshQueue } from './thread-monitor-foreground-refresh.ts';
 import { CodexBridgeThreadMonitorStorage, type LocalStorageLike } from './thread-monitor-storage.ts';
 import { registerCodexBridgeWatchForGeneration } from './thread-monitor-registration.ts';
 import { notifyForTerminalEvent } from './thread-monitor-notification.ts';
@@ -84,6 +85,7 @@ export class CodexBridgeThreadMonitor {
   private activeRequests = 0;
   private foregroundUntil = 0;
   private readonly storage: CodexBridgeThreadMonitorStorage;
+  private readonly foregroundRefreshQueue: CodexBridgeForegroundRefreshQueue;
   private readonly alarms: AlarmLike;
   private readonly resolveAccess: () => Promise<CodexBridgeMonitorAccess>;
   private readonly createEventId: () => string;
@@ -96,6 +98,8 @@ export class CodexBridgeThreadMonitor {
     options: MonitorOptions = {},
   ) {
     this.storage = options.storage ?? new CodexBridgeThreadMonitorStorage(storage);
+    this.foregroundRefreshQueue = new CodexBridgeForegroundRefreshQueue(
+      () => { this.foregroundUntil = this.now() + 35_000; }, () => this.refresh('foreground'));
     this.alarms = alarms;
     this.resolveAccess = resolveAccess;
     this.now = options.now ?? Date.now;
@@ -115,6 +119,14 @@ export class CodexBridgeThreadMonitor {
 
   async listEvents(): Promise<readonly CodexBridgeTerminalEvent[]> {
     return [...await this.storage.listEvents()].sort((left, right) => right.detectedAt.localeCompare(left.detectedAt));
+  }
+
+  async listSnapshot(ownerConversationId: string): Promise<Readonly<{
+    items: readonly CodexBridgeWatchSnapshot[];
+    events: readonly CodexBridgeTerminalEvent[];
+  }>> {
+    const snapshot = await this.storage.listSnapshot(ownerConversationId);
+    return { ...snapshot, events: [...snapshot.events].sort((left, right) => right.detectedAt.localeCompare(left.detectedAt)) };
   }
 
   async readEvent(eventId: string, ownerConversationId?: string): Promise<CodexBridgeTerminalEvent | null> {
@@ -250,6 +262,7 @@ export class CodexBridgeThreadMonitor {
   }
 
   async refreshForeground(): Promise<void> { this.foregroundUntil = this.now() + 35_000; await this.refresh('foreground'); }
+  requestForegroundRefresh(): void { this.foregroundRefreshQueue.request(); }
   async refreshAlarm(): Promise<void> { await this.refresh('background'); }
   scheduleTargetRequest<T>(targetId: string, operation: () => Promise<T>): Promise<T> {
     return this.withTarget(targetId, () => this.withRequestSlot(operation));

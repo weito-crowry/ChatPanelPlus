@@ -44,6 +44,7 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
   const calls: string[] = [];
   const requestedOwners: CodexBridgeWatchOwnerMute[] = [];
   let finalAnswerRead = false;
+  let accessIsCurrent = true;
   const monitor = {
     async startWatch(targetId: string, threadId: string, owner: CodexBridgeWatchOwnerMute) {
       calls.push(`start:${targetId}:${threadId}`);
@@ -60,6 +61,11 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
       return sourceItems;
     },
     async listEvents() { return sourceEvents; },
+    async listSnapshot(ownerConversationId: string) {
+      calls.push(`snapshot:${ownerConversationId}`);
+      return { items: sourceItems.filter((candidate) => candidate.ownerConversationId === ownerConversationId),
+        events: sourceEvents.filter((candidate) => candidate.ownerConversationId === ownerConversationId) };
+    },
     async readEvent(eventId: string) {
       calls.push(`read-event:${eventId}`);
       return eventId === event.eventId && !(removeEventAfterRead && finalAnswerRead) ? event : null;
@@ -68,7 +74,7 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
       calls.push(`read:${connectionId}:${targetId}:${threadId}`);
       return item;
     },
-    async refreshForeground() { calls.push('foreground'); },
+    requestForegroundRefresh() { calls.push('foreground-request'); },
     async acknowledgeEvents(ownerConversationId: string, eventIds: readonly string[]) {
       calls.push(`ack:${ownerConversationId}:${eventIds.join(',')}`);
       return ownerConversationId === event.ownerConversationId && eventIds.every((id) => id === event.eventId);
@@ -118,6 +124,7 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
     async resolveAccess() {
       return {
         connectionId: changeConnectionAfterRead && finalAnswerRead ? 'sha256:changed' : connectionId,
+        isCurrent: () => accessIsCurrent,
         failure: 'permission-required' as const,
         async readFinalAnswer(targetId: string, threadId: string, turnId: string) {
           calls.push(`final:${targetId}:${threadId}:${turnId}`);
@@ -129,7 +136,7 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
     async loadOwnerMute() { return { ok: true as const, muted: false, revision: 0 }; },
     ...(includeAuto ? { autoRegistration } : {}),
   });
-  return { handle, calls, requestedOwners };
+  return { handle, calls, requestedOwners, monitor, set accessIsCurrent(value: boolean) { accessIsCurrent = value; } };
 }
 
 const trustedSender = {
@@ -204,8 +211,16 @@ test('start, stop, read, list, and foreground refresh are explicit bounded opera
     'start:target-1:thread-1',
     `stop:${item.connectionId}:${item.targetId}:${item.threadId}`,
     `read:${item.connectionId}:${item.targetId}:${item.threadId}`,
-    'list', 'foreground', 'list',
+    'snapshot:test', 'foreground-request', 'snapshot:test',
   ]);
+});
+
+test('list snapshot does not report a connection from an invalidated local access generation', async () => {
+  const fixture = handlerFixture();
+  fixture.accessIsCurrent = false;
+  const response = await fixture.handle({ type: CODEX_BRIDGE_WATCH_LIST }, trustedSender);
+  assert.deepEqual(response, { ok: true, data: { items: [item], events: [event], currentConnectionId: null,
+    summary: { watchingCount: 1, unacknowledgedThreadCount: 1 } } });
 });
 
 test('candidate endpoint returns owner-verified Bridge IDs before the final registration message', async () => {
@@ -295,7 +310,7 @@ test('listとforeground refreshはowner会話だけを返し、watch read/stop�
   assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_STOP, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId }, otherSender), {
     ok: true, data: { removed: false },
   });
-  assert.deepEqual(calls.slice(0, 3), ['list', 'foreground', 'list']);
+  assert.deepEqual(calls.slice(0, 3), ['snapshot:test', 'foreground-request', 'snapshot:test']);
 });
 
 test('ACKは要求元会話のevent IDsだけ確認し、越権・unknownを同じ拒否にする', async () => {
@@ -376,7 +391,7 @@ test('自動登録のGET/SET/completionはtrusted current conversationだけに�
     'auto:get:target-1:test:4',
     'auto:candidates:target-1:4:test:turn-1:answer-1',
     `auto:completed:target-1:${item.connectionId}:4:test:turn-1:answer-1:01a207cf-52ab-7900-a91d-3288982ab221`,
-    'foreground',
+    'foreground-request',
   ]);
   assert.equal(calls.some((call) => call.startsWith('auto:foreground:')), false);
 });

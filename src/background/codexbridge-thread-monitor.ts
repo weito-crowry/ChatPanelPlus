@@ -57,8 +57,8 @@ type SenderLike = Readonly<{
   frameId?: number;
   tab?: { id?: number; url?: string };
 }>;
-type MonitorLike = Pick<CodexBridgeThreadMonitor, 'startWatch' | 'stopWatch' | 'list' | 'listEvents' | 'read' | 'readEvent'
-  | 'refreshForeground' | 'acknowledgeEvents' | 'clearEvents'> & Partial<Pick<CodexBridgeThreadMonitor,
+type MonitorLike = Pick<CodexBridgeThreadMonitor, 'startWatch' | 'stopWatch' | 'listSnapshot' | 'read' | 'readEvent'
+  | 'requestForegroundRefresh' | 'acknowledgeEvents' | 'clearEvents'> & Partial<Pick<CodexBridgeThreadMonitor,
     'readTerminalMessage' | 'saveTerminalMessage' | 'markTerminalMessageReflected'>>;
 
 export type CodexBridgeThreadMonitorHandlerOptions = Readonly<{
@@ -219,12 +219,14 @@ function summarize(items: readonly CodexBridgeWatchSnapshot[], events: CodexBrid
   return { watchingCount: items.length, unacknowledgedThreadCount: unacknowledged.size };
 }
 
-async function currentConnectionId(resolveAccess: () => Promise<CodexBridgeMonitorAccess>): Promise<string | null> {
-  try {
-    return (await resolveAccess()).connectionId;
-  } catch {
-    return null;
-  }
+async function resolvedAccess(resolveAccess: () => Promise<CodexBridgeMonitorAccess>): Promise<CodexBridgeMonitorAccess> {
+  try { return await resolveAccess(); }
+  catch { return { connectionId: null }; }
+}
+
+function currentConnectionId(access: CodexBridgeMonitorAccess): string | null {
+  try { return access.isCurrent && !access.isCurrent() ? null : access.connectionId; }
+  catch { return null; }
 }
 
 function finalAnswerFailure(error: unknown): CodexBridgeFinalAnswerResult {
@@ -398,15 +400,14 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
         return cleared ? { ok: true, data: { cleared: true } } : { ok: false, reason: 'invalid-request' };
       }
       if (message.type === CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH) {
-        await options.monitor.refreshForeground();
+        options.monitor.requestForegroundRefresh();
       }
-      const [items, events, connectionId] = await Promise.all([
-        options.monitor.list(),
-        options.monitor.listEvents(),
-        currentConnectionId(options.resolveAccess),
+      const [snapshot, access] = await Promise.all([
+        options.monitor.listSnapshot(identity.conversationId),
+        resolvedAccess(options.resolveAccess),
       ]);
-      const ownedItems = items.filter((item) => item.ownerConversationId === identity.conversationId);
-      const ownedEvents = events.filter((event) => event.ownerConversationId === identity.conversationId);
+      const connectionId = currentConnectionId(access);
+      const { items: ownedItems, events: ownedEvents } = snapshot;
       return { ok: true, data: {
         items: ownedItems, events: ownedEvents, currentConnectionId: connectionId,
         summary: summarize(ownedItems, ownedEvents),
