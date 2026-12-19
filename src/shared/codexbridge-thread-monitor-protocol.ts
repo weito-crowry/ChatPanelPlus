@@ -122,7 +122,7 @@ export const CODEX_BRIDGE_AUTO_WATCH_REGISTRATION_REASONS = [
   'registered', 'invalid-request', 'completion-already-processed', 'completion-in-progress',
   'owner-claim-other-tab', 'owner-claim-recovering', 'owner-claim-storage-error',
   'owner-state-unavailable', 'auto-watch-disabled', 'connection-unavailable', 'connection-changed',
-  'generation-changed', 'owner-tab-unavailable', 'bridge-read-failed', 'candidate-no-longer-live',
+  'generation-changed', 'owner-tab-unavailable', 'bridge-read-failed', 'candidate-no-longer-live', 'workflow-child-excluded',
   'explicit-skip', 'already-watching-same-owner', 'already-watching-different-owner',
   'already-watching-ownerless', 'watch-limit', 'start-watch-connection-unavailable',
   'start-watch-connection-changed', 'start-watch-owner-unavailable', 'start-watch-owner-conflict',

@@ -8,6 +8,7 @@ import {
   type CodexBridgeThread,
   type CodexBridgeThreadPage,
   type CodexBridgeThreadStatus,
+  type CodexBridgeWorkflowAttributes,
   type CodexBridgeMcpProtocolVersion,
 } from '../shared/codexbridge-mcp-protocol.ts';
 import type { CodexBridgeFinalAnswerResult } from '../shared/codexbridge-thread-monitor-protocol.ts';
@@ -68,6 +69,17 @@ function readTimestamp(value: unknown): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
+function readWorkflowAttributes(value: Record<string, unknown>): CodexBridgeWorkflowAttributes {
+  const taskKind = boundedText(value.task_kind, 80);
+  const parentWorkflowId = identifier(value.parent_workflow_id);
+  const parentRunId = identifier(value.parent_run_id);
+  return {
+    ...(taskKind ? { taskKind } : {}),
+    ...(parentWorkflowId ? { parentWorkflowId } : {}),
+    ...(parentRunId ? { parentRunId } : {}),
+  };
+}
+
 function readThreadUpdatedAt(value: unknown): string | null {
   if (typeof value !== 'number') return readTimestamp(value);
   if (!Number.isSafeInteger(value)) return null;
@@ -106,6 +118,7 @@ function readObservation(value: unknown): CodexBridgeObservation | null {
     reason: boundedText(value.reason, 160),
     observedAt: readTimestamp(value.observed_at),
     needsAttention: typeof value.needs_attention === 'boolean' ? value.needs_attention : null,
+    ...readWorkflowAttributes(value),
   };
 }
 
@@ -126,6 +139,7 @@ function readLastTurn(value: unknown): CodexBridgeLastTurn | null {
     reason: boundedText(value.reason, 160),
     observedAt: readTimestamp(value.observed_at),
     needsAttention: typeof value.needs_attention === 'boolean' ? value.needs_attention : null,
+    ...readWorkflowAttributes(value),
   };
 }
 
@@ -171,6 +185,7 @@ function readThreads(value: unknown, targetId: string, runningOnly: boolean): Co
       currentExecution,
       lastTurn,
       needsAttention: typeof item.needs_attention === 'boolean' ? item.needs_attention : null,
+      ...readWorkflowAttributes(item),
     };
     const key = `${targetId}\u0000${id}`;
     if (!unique.has(key)) unique.set(key, thread);
@@ -197,6 +212,7 @@ function readStatus(value: unknown, targetId: string, threadId: string): CodexBr
     currentExecution,
     lastTurn,
     needsAttention: typeof payload.needs_attention === 'boolean' ? payload.needs_attention : null,
+    ...readWorkflowAttributes(payload),
   };
 }
 

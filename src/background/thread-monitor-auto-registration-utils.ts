@@ -21,6 +21,16 @@ export function currentExecution(thread: CodexBridgeThread) {
   return linkLiveCodexBridgeExecutionTurn(thread.currentExecution, thread.lastTurn);
 }
 
+export function isWorkflowChildAutoRegistrationExcluded(thread: CodexBridgeThread): boolean {
+  if (thread.currentExecution?.taskKind !== undefined) {
+    return thread.currentExecution.taskKind === 'workflow_child';
+  }
+  const execution = currentExecution(thread);
+  if (!execution?.turnId) return false;
+  if (thread.taskKind !== undefined) return thread.taskKind === 'workflow_child';
+  return thread.lastTurn?.turnId === execution.turnId && thread.lastTurn.taskKind === 'workflow_child';
+}
+
 export function isLiveCandidate(thread: CodexBridgeThread, targetId: string): boolean {
   const execution = currentExecution(thread);
   return thread.targetId === targetId && isCodexBridgeWatchIdentifier(thread.id) && execution !== null
