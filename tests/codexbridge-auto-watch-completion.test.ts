@@ -13,7 +13,7 @@ import { harness, settle, turn, FakeMutationObserver } from './conversation-stat
 const THREAD_A = '01a207cf-52ab-7900-a91d-3288982ab221';
 const THREAD_B = '01a207d0-12ab-7c00-a911-3288982ab222';
 const completionEvent = { turnKey: 'completed-turn', assistantMessageId: 'assistant-message' };
-const completionNotice = { conversationId: 'owner', ...completionEvent };
+const completionNotice = { conversationId: 'owner', ...completionEvent, pathname: '/c/owner', detectedAt: Date.now(), correlationId: 'completion-correlation' };
 
 test('Bridge候補IDだけを回答本文に照合し、関係ないUUIDは候補にも上限にも使わない', () => {
   const noise = Array.from({ length: 80 }, (_, index) =>
@@ -50,11 +50,24 @@ test('live Turn IDは対応threadへ一度だけ結び、明示thread IDと同�
     status: 'ok', threadIds: [THREAD_A], expectedTurns: [{ threadId: THREAD_A, turnId: turnA }],
   });
   assert.deepEqual(match!(`thread ${THREAD_A}; turn ${turnA}; turn ${turnA}`, 'target-1', candidates), {
-    status: 'ok', threadIds: [THREAD_A], expectedTurns: [],
+    status: 'ok', threadIds: [THREAD_A], expectedTurns: [{ threadId: THREAD_A, turnId: turnA }],
   });
   assert.deepEqual(match!(`${turnA} and ${THREAD_B}`, 'target-1', candidates), {
-    status: 'ok', threadIds: [THREAD_A, THREAD_B], expectedTurns: [{ threadId: THREAD_A, turnId: turnA }],
+    status: 'ok', threadIds: [THREAD_A, THREAD_B], expectedTurns: [
+      { threadId: THREAD_A, turnId: turnA }, { threadId: THREAD_B, turnId: turnB },
+    ],
   });
+});
+
+test('複数threadが同じlive turnへ結び付く候補衝突は登録しない', async () => {
+  const api = await import('../src/content/codexbridge-auto-watch-completion.ts') as Record<string, unknown>;
+  const match = api.matchKnownBridgeRunningExecutionIds as
+    ((text: string, targetId: string, candidates: readonly { threadId: string; turnId: string | null }[]) => unknown) | undefined;
+  assert.equal(typeof match, 'function');
+  const sharedTurn = '01a20fc8-e85f-7333-9501-cac4e67cd7dd';
+  assert.deepEqual(match!(`${THREAD_A} ${THREAD_B}`, 'target-1', [
+    { threadId: THREAD_A, turnId: sharedTurn }, { threadId: THREAD_B, turnId: sharedTurn },
+  ]), { status: 'skipped', reason: 'candidate-turn-unavailable' });
 });
 
 test('Turn ID照合は厳密な境界・URL・targetとalias衝突をthread候補と同様に扱う', async () => {
@@ -98,7 +111,13 @@ test('AnswerCompletionTrackerは本文scanより前にidentity-only通知し、�
   FakeMutationObserver.latest?.notify(state, state);
   await settle();
 
-  assert.deepEqual(captured, { conversationId: 'completion-owner', turnKey: 'active-turn', assistantMessageId: 'active-assistant' });
+  const notice = captured as Record<string, unknown>;
+  assert.equal(notice.conversationId, 'completion-owner');
+  assert.equal(notice.turnKey, 'active-turn');
+  assert.equal(notice.assistantMessageId, 'active-assistant');
+  assert.equal(notice.pathname, '/c/completion-owner');
+  assert.equal(typeof notice.detectedAt, 'number');
+  assert.equal(typeof notice.correlationId, 'string');
   assert.equal(JSON.stringify(captured).includes('Thread ID:'), false);
   h.controller.stop();
   unsubscribe();
@@ -168,33 +187,43 @@ test('音声OFFまたは再生失敗でも完了identity通知は動く', async 
     active.querySelectorAll('[data-dil-message-id]')[0]!.text = `Thread ${THREAD_A}`;
     FakeMutationObserver.latest?.notify(active, active);
     await settle();
-    assert.deepEqual(captured, { conversationId: assistantId, turnKey: `turn-${assistantId}`, assistantMessageId: assistantId });
+    const notice = captured as Record<string, unknown>;
+    assert.equal(notice.conversationId, assistantId);
+    assert.equal(notice.turnKey, `turn-${assistantId}`);
+    assert.equal(notice.assistantMessageId, assistantId);
+    assert.equal(notice.pathname, `/c/${assistantId}`);
+    assert.equal(typeof notice.detectedAt, 'number');
+    assert.equal(typeof notice.correlationId, 'string');
     h.controller.stop();
     unsubscribe();
   }
 });
 
 test('final registration requestにはcanonical Bridge IDとconnectionだけを含み、本文を含めない', () => {
+  const expectedTurns = [{ threadId: THREAD_A, turnId: 'candidate-live-turn' }];
   const message = createCodexBridgeAutoWatchCompletionMessage('target-1', 'connection-A', 'owner', '/c/owner',
-    completionNotice, [THREAD_A]);
+    completionNotice, [THREAD_A], expectedTurns, 3);
   assert.deepEqual(message, {
     type: 'CODEX_BRIDGE_AUTO_WATCH_COMPLETED', targetId: 'target-1', candidateConnectionId: 'connection-A',
+    candidateGeneration: 3, correlationId: 'completion-correlation', detectedAt: completionNotice.detectedAt,
     conversationId: 'owner', turnKey: 'completed-turn', assistantMessageId: 'assistant-message', threadIds: [THREAD_A],
+    expectedTurns,
   });
   assert.equal(JSON.stringify(message).includes('本文'), false);
   assert.equal(createCodexBridgeAutoWatchCompletionMessage('target-1', 'connection-A', 'owner', '/c/other',
-    completionNotice, [THREAD_A]), null);
+    completionNotice, [THREAD_A], expectedTurns, 3), null);
   assert.equal(createCodexBridgeAutoWatchCompletionMessage('target-1', 'connection-A', 'owner', '/c/owner',
-    completionNotice, Array.from({ length: 33 }, (_, index) => `candidate-${index}`)), null);
+    completionNotice, Array.from({ length: 33 }, (_, index) => `candidate-${index}`), expectedTurns, 3), null);
 });
 
 test('Turn IDだけで選ばれたcanonical threadの期待turnを登録要求に保持する', () => {
   const turnA = '01a20fc8-e85f-7333-9501-cac4e67cd7dd';
   const expectedTurns = [{ threadId: THREAD_A, turnId: turnA }];
   const message = createCodexBridgeAutoWatchCompletionMessage('target-1', 'connection-A', 'owner', '/c/owner',
-    completionNotice, [THREAD_A], expectedTurns);
+    completionNotice, [THREAD_A], expectedTurns, 3);
   assert.deepEqual(message, {
     type: 'CODEX_BRIDGE_AUTO_WATCH_COMPLETED', targetId: 'target-1', candidateConnectionId: 'connection-A',
+    candidateGeneration: 3, correlationId: 'completion-correlation', detectedAt: completionNotice.detectedAt,
     conversationId: 'owner', turnKey: 'completed-turn', assistantMessageId: 'assistant-message', threadIds: [THREAD_A],
     expectedTurns,
   });

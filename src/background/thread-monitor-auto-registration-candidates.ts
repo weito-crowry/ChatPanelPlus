@@ -28,6 +28,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function failureFor(error: unknown): CodexBridgeAutoWatchFailure {
+  if (isRecord(error) && error.code === 'http-error') {
+    const diagnostics = isRecord(error.diagnostics) ? error.diagnostics : error;
+    const status = typeof error.httpStatus === 'number' ? error.httpStatus : diagnostics.httpStatus;
+    if (typeof status === 'number' && Number.isSafeInteger(status)) {
+      if (status === 408 || status === 429 || (status >= 500 && status !== 501)) return 'http-error';
+      if (status >= 400 && status < 500 || status === 501) return 'protocol-error';
+    }
+  }
   return isRecord(error) && typeof error.code === 'string'
     && ['ok', '401', '403', 'timeout', 'disconnected', 'unknown', 'permission-required', 'settings-unavailable',
       'endpoint-not-found', 'session-expired', 'http-error', 'protocol-error', 'protocol-version-unsupported',
@@ -79,7 +87,7 @@ export class CodexBridgeAutoWatchCandidates {
     catch { return { ok: false, reason: 'storage-error' }; }
     const configuredEntries = ownerEntries(stateValue, targetId, ownerTabId, conversationId);
     if (configuredEntries === undefined) return { ok: false, reason: 'storage-error' };
-    if (!configuredEntries.length) return { ok: true, data: { connectionId: null, threads: [] } };
+    if (!configuredEntries.length) return { ok: true, data: { connectionId: null, generation: null, threads: [] } };
 
     let access: CodexBridgeMonitorAccess;
     try { access = await this.resolveAccess(); } catch (error) { return { ok: false, reason: failureFor(error) }; }
@@ -108,7 +116,7 @@ export class CodexBridgeAutoWatchCandidates {
     const latestEntries = ownerEntries(stateValue, targetId, ownerTabId, conversationId);
     if (latestEntries === undefined) return { ok: false, reason: 'storage-error' };
     const latestEntry = latestEntries.find((candidate) => candidate.connectionId === entry.connectionId);
-    if (!latestEntry) return { ok: true, data: { connectionId: null, threads: [] } };
+    if (!latestEntry) return { ok: true, data: { connectionId: null, generation: null, threads: [] } };
     if (!await this.ownerTabMatches(ownerTabId, conversationId).catch(() => false)) {
       return { ok: false, reason: 'owner-tab-unavailable' };
     }
@@ -139,7 +147,8 @@ export class CodexBridgeAutoWatchCandidates {
       seen.set(thread.id, turnId);
       threads.push({ threadId: thread.id, turnId });
     }
-    const data: CodexBridgeAutoWatchCandidateData = { connectionId: entry.connectionId, threads };
+    const data: CodexBridgeAutoWatchCandidateData = { connectionId: entry.connectionId,
+      generation: access.generation ?? null, threads };
     return { ok: true, data };
   }
 }

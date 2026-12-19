@@ -31,6 +31,10 @@ const turnTwoId = '01a207d2-12ab-7c00-a911-3288982ab224';
 const ownerTabId = 4;
 const conversationId = 'conversation-A';
 
+function registrationSummary(value: Awaited<ReturnType<ReturnType<typeof harness>['auto']['registerCompletedAnswerWithDiagnostics']>>) {
+  return { registeredCount: value.registeredCount, outcomes: value.outcomes };
+}
+
 function liveThread(turnId: string): CodexBridgeThread {
   return { targetId: target.id, id: threadId, title: threadId, preview: null, cwd: null, updatedAt: null,
     currentExecution: { turnId, state: 'in_progress', evidence: 'live', reason: null, observedAt: null, needsAttention: false },
@@ -83,8 +87,8 @@ test('legacy null-turn manual skip binds to the observed live turn and expires f
   state.entries[0]!.skippedExecutions = [{ threadId, turnId: null }];
   await h.storage.set({ [CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY]: state });
 
-  assert.deepEqual(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId, conversationId,
-    'answer-one', 'assistant-one', [threadId]), {
+  assert.deepEqual(registrationSummary(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId, conversationId,
+    'answer-one', 'assistant-one', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'explicit-skip', count: 1 }],
   });
   const persisted = h.storage.values[CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY] as typeof state;
@@ -100,8 +104,8 @@ test('登録結果は候補のlive消失と既存watch ownerを件数だけで�
   const stale = harness(turnOneId);
   await stale.auto.setEnabled(target.id, ownerTabId, conversationId, true);
   stale.setThreads([]);
-  assert.deepEqual(await stale.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'stale-turn', 'stale-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await stale.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'stale-turn', 'stale-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'candidate-no-longer-live', count: 1 }],
   });
 
@@ -124,8 +128,8 @@ test('Turn ID由来の候補は同じthreadでも登録前にturnが変われば
   const expectedTurnId = turnOneId;
   const changed = harness(turnTwoId);
   await changed.auto.setEnabled(target.id, ownerTabId, conversationId, true);
-  assert.deepEqual(await changed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'answer-changed-turn', 'assistant-changed-turn', [threadId], [{ threadId, turnId: expectedTurnId }]), {
+  assert.deepEqual(registrationSummary(await changed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'answer-changed-turn', 'assistant-changed-turn', [threadId], [{ threadId, turnId: expectedTurnId }])), {
     registeredCount: 0, outcomes: [{ reason: 'candidate-no-longer-live', count: 1 }],
   });
   assert.deepEqual(await changed.monitor.list(), []);
@@ -140,14 +144,14 @@ test('owner claimと接続generationの早期終了を区別する', async () =>
   const claimed = harness(turnOneId, true);
   await claimed.auto.setEnabled(target.id, ownerTabId, conversationId, true);
   claimed.setClaim('other-tab');
-  assert.deepEqual(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'owner-turn', 'owner-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'owner-turn', 'owner-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'owner-claim-other-tab', count: 1 }],
   });
   assert.equal((await claimed.auto.getStatus(target.id, conversationId, ownerTabId)).state, 'conflict');
   claimed.setClaim('recovering');
-  assert.deepEqual(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'recovering-turn', 'recovering-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await claimed.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'recovering-turn', 'recovering-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'owner-claim-recovering', count: 1 }],
   });
   assert.equal((await claimed.auto.getStatus(target.id, conversationId, ownerTabId)).state, 'recovering');
@@ -155,8 +159,8 @@ test('owner claimと接続generationの早期終了を区別する', async () =>
   const generation = harness(turnOneId);
   await generation.auto.setEnabled(target.id, ownerTabId, conversationId, true);
   generation.advanceGenerationAfterRead(2);
-  assert.deepEqual(await generation.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-    conversationId, 'generation-turn', 'generation-answer', [threadId]), {
+  assert.deepEqual(registrationSummary(await generation.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+    conversationId, 'generation-turn', 'generation-answer', [threadId])), {
     registeredCount: 0, outcomes: [{ reason: 'generation-changed', count: 1 }],
   });
 });
@@ -167,18 +171,22 @@ test('watch limitとstartWatch例外は異なる登録理由になる', async ()
   ] as const) {
     const h = harness(turnOneId);
     await h.auto.setEnabled(target.id, ownerTabId, conversationId, true);
-    h.monitor.startWatch = (async () => mode === 'limit'
-      ? { ok: false as const, reason: 'watch-limit' as const }
-      : Promise.reject(new Error('private exception text'))) as typeof h.monitor.startWatch;
+    let startAttempts = 0;
+    h.monitor.startWatch = (async () => {
+      startAttempts += 1;
+      return mode === 'limit' ? { ok: false as const, reason: 'watch-limit' as const }
+        : Promise.reject(new Error('private exception text'));
+    }) as typeof h.monitor.startWatch;
     const response = await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
       conversationId, `start-${mode}`, 'assistant-start', [threadId]);
     assert.equal(response.registeredCount, 0);
     assert.deepEqual(response.outcomes, [{ reason, count: 1 }]);
     assert.equal(JSON.stringify(response).includes('private exception text'), false);
-    assert.deepEqual(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
-      conversationId, `start-${mode}`, 'assistant-start', [threadId]), {
-      registeredCount: 0, outcomes: [{ reason: 'completion-already-processed', count: 1 }],
+    assert.deepEqual(registrationSummary(await h.auto.registerCompletedAnswerWithDiagnostics(target.id, 'connection-A', ownerTabId,
+      conversationId, `start-${mode}`, 'assistant-start', [threadId])), {
+      registeredCount: 0, outcomes: [{ reason: mode === 'throw' ? 'start-watch-failed' : 'completion-already-processed', count: 1 }],
     });
+    assert.equal(startAttempts, mode === 'throw' ? 2 : 1);
   }
 });
 

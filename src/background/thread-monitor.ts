@@ -160,10 +160,12 @@ export class CodexBridgeThreadMonitor {
     allowOwnerTransfer?: boolean;
     expectedConnectionId?: string;
     expectedGeneration?: number;
+    notAfter?: number;
     initialStatus?: CodexBridgeThreadStatus;
   } = {}): Promise<
     | Readonly<{ ok: true; item: CodexBridgeWatchSnapshot; created: boolean; transferred: boolean }>
-    | Readonly<{ ok: false; reason: 'watch-limit' | 'connection-unavailable' | 'connection-changed' | 'owner-unavailable' | 'owner-conflict' }>
+    | Readonly<{ ok: false; reason: 'watch-limit' | 'connection-unavailable' | 'connection-changed'
+      | 'owner-unavailable' | 'owner-conflict' | 'completion-job-expired' }>
   > {
     if (!isCodexBridgeWatchIdentifier(targetId) || !isCodexBridgeWatchIdentifier(threadId)) {
       return { ok: false, reason: 'connection-unavailable' };
@@ -189,10 +191,14 @@ export class CodexBridgeThreadMonitor {
       terminalHoldReason: null, needsAttention: null, turnChange: 'unknown', observedAt: null, lastSuccessAt: null,
       fetchOutcome: 'unknown', nextPollAt: this.now(), failureCount: 0,
     };
+    const guardedAccess = registration.notAfter === undefined ? access : { ...access,
+      isCurrent: () => this.now() < registration.notAfter!
+        && (!access.isCurrent || access.isCurrent()) };
     const { registration: result, generationChanged } = await this.storage.mutate((items, events) =>
       registerCodexBridgeWatchForGeneration(items, events, initial, owner, registration.allowOwnerTransfer !== false,
-        access, registration.expectedGeneration));
-    if (generationChanged) return { ok: false, reason: 'connection-changed' };
+        guardedAccess, registration.expectedGeneration));
+    if (generationChanged) return { ok: false, reason: registration.notAfter !== undefined && this.now() >= registration.notAfter
+      ? 'completion-job-expired' : 'connection-changed' };
     if (result.ownerConflict) return { ok: false, reason: 'owner-conflict' };
     if (result.ownerUnavailable) return { ok: false, reason: 'owner-unavailable' };
     if (!result.item) return { ok: false, reason: 'watch-limit' };

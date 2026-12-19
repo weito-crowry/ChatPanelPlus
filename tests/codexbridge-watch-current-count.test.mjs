@@ -58,7 +58,7 @@ test('B passes its current watch snapshot count to the auto-watch setting', asyn
     read('../src/content/CodexBridgeAutoWatchControl.tsx'),
   ]);
   assert.match(panel, /countCurrentOwnerTargetWatches\(\{[\s\S]*?items: currentItems,[\s\S]*?ownerConversationId: conversationId,[\s\S]*?connectionId: currentConnectionId,[\s\S]*?targetId: target\?\.id \?\? null,[\s\S]*?snapshotIsCurrent: listIsCurrent,[\s\S]*?listFailure: listFailure !== null/);
-  assert.match(panel, /conversationId=\{conversationId\} watchingThreadCount=\{autoWatchCount\}/);
+  assert.match(panel, /conversationId=\{conversationId\} routeGeneration=\{routeGeneration\} watchingThreadCount=\{autoWatchCount\}/);
   assert.match(control, /watchingThreadCount: number \| null/);
   assert.match(control, /watchingThreadCount === null \? '未確認'/);
   assert.doesNotMatch(control, /currentStatus\.watchingThreadCount/);

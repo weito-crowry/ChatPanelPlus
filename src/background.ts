@@ -30,6 +30,8 @@ import {
   CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES,
   CODEX_BRIDGE_AUTO_WATCH_SET,
   CODEX_BRIDGE_AUTO_WATCH_COMPLETED,
+  CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS,
+  CODEX_BRIDGE_AUTO_WATCH_COMPLETION_ALARM,
   CODEX_BRIDGE_THREAD_MONITOR_ALARM,
   CODEX_BRIDGE_WATCH_ACK_EVENTS,
   CODEX_BRIDGE_WATCH_CLEAR_EVENTS,
@@ -84,6 +86,7 @@ function isCodexBridgeWatchMessage(message: unknown): boolean {
       || message.type === CODEX_BRIDGE_AUTO_WATCH_GET || message.type === CODEX_BRIDGE_AUTO_WATCH_SET
       || message.type === CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES
       || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED
+      || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS
       || message.type === CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER
       || message.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED);
 }
@@ -199,6 +202,8 @@ const handleConversationAudioMute = createConversationAudioMuteMessageHandler(
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === CODEX_BRIDGE_THREAD_MONITOR_ALARM) {
     void codexBridgeThreadMonitor.monitor.refreshAlarm().catch(() => {});
+  } else if (alarm.name === CODEX_BRIDGE_AUTO_WATCH_COMPLETION_ALARM) {
+    void codexBridgeThreadMonitor.autoRegistration.refreshCompletionJobs().catch(() => {});
   }
 });
 
