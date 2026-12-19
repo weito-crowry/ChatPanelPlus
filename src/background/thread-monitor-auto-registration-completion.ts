@@ -7,7 +7,8 @@ import type {
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import type { CodexBridgeMonitorAccess, CodexBridgeThreadMonitor } from './thread-monitor.ts';
 import type { AutoEntry, AutoState } from './thread-monitor-auto-registration-state.ts';
-import { currentExecution, failureFor, isLiveCandidate, statusFromThread, threadIdsMatch } from './thread-monitor-auto-registration-utils.ts';
+import { currentExecution, failureFor, isLiveCandidate, isWorkflowChildAutoRegistrationExcluded,
+  statusFromThread, threadIdsMatch } from './thread-monitor-auto-registration-utils.ts';
 import type { CodexBridgeAutoWatchExpectedTurn } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { readFreshRunningPage } from './thread-monitor-running-page.ts';
 import type { CodexBridgeOwnerIdentity } from './thread-monitor-owner-lease.ts';
@@ -135,7 +136,12 @@ export async function registerCompletedAnswerOnce(dependencies: Dependencies, ta
       missingCount += 1;
       continue;
     }
-    candidates.push(matches[0]!);
+    const thread = matches[0]!;
+    if (isWorkflowChildAutoRegistrationExcluded(thread)) {
+      add('workflow-child-excluded');
+      continue;
+    }
+    candidates.push(thread);
   }
   const priorSkips = entry.skippedExecutions;
   const remainingSkips = priorSkips.flatMap((skip) => {

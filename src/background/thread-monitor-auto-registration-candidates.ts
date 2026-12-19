@@ -14,6 +14,7 @@ import type { LocalStorageLike } from './thread-monitor-storage.ts';
 import { readAutoWatchState } from './thread-monitor-auto-registration-state.ts';
 import { readFreshRunningPage } from './thread-monitor-running-page.ts';
 import type { CodexBridgeMonitorAccess, CodexBridgeThreadMonitor } from './thread-monitor.ts';
+import { isWorkflowChildAutoRegistrationExcluded } from './thread-monitor-auto-registration-utils.ts';
 
 type MonitorLike = Pick<CodexBridgeThreadMonitor, 'scheduleTargetRequest'>;
 export type CodexBridgeAutoWatchCandidateLookupResult = Readonly<{ ok: true; data: CodexBridgeAutoWatchCandidateData }>
@@ -120,7 +121,8 @@ export class CodexBridgeAutoWatchCandidates {
     const threads: { threadId: string; turnId: string }[] = [];
     let totalCharacters = 0;
     for (const thread of page.threads) {
-      if (!isLiveCandidate(thread, targetId) || thread.id.length > MAX_THREAD_ID_LENGTH) continue;
+      if (!isLiveCandidate(thread, targetId) || isWorkflowChildAutoRegistrationExcluded(thread)
+        || thread.id.length > MAX_THREAD_ID_LENGTH) continue;
       const execution = linkLiveCodexBridgeExecutionTurn(thread.currentExecution, thread.lastTurn);
       if (!execution?.turnId) continue;
       const turnId = execution.turnId;

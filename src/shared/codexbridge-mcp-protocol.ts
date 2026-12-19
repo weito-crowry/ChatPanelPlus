@@ -155,7 +155,13 @@ export type CodexBridgeTarget = Readonly<{
   available: boolean | null;
 }>;
 
-export type CodexBridgeObservation = Readonly<{
+export type CodexBridgeWorkflowAttributes = Readonly<{
+  taskKind?: string;
+  parentWorkflowId?: string;
+  parentRunId?: string;
+}>;
+
+export type CodexBridgeObservation = CodexBridgeWorkflowAttributes & Readonly<{
   turnId: string | null;
   state: string | null;
   evidence: string | null;
@@ -164,7 +170,7 @@ export type CodexBridgeObservation = Readonly<{
   needsAttention: boolean | null;
 }>;
 
-export type CodexBridgeLastTurn = Readonly<{
+export type CodexBridgeLastTurn = CodexBridgeWorkflowAttributes & Readonly<{
   turnId: string | null;
   status: 'completed' | 'failed' | 'interrupted' | 'in_progress' | 'unknown' | null;
   category: string | null;
@@ -174,7 +180,7 @@ export type CodexBridgeLastTurn = Readonly<{
   needsAttention: boolean | null;
 }>;
 
-export type CodexBridgeThread = Readonly<{
+export type CodexBridgeThread = CodexBridgeWorkflowAttributes & Readonly<{
   targetId: string;
   id: string;
   title: string | null;
@@ -191,7 +197,7 @@ export type CodexBridgeThreadPage = Readonly<{
   nextCursor: string | null;
 }>;
 
-export type CodexBridgeThreadStatus = Readonly<{
+export type CodexBridgeThreadStatus = CodexBridgeWorkflowAttributes & Readonly<{
   targetId: string;
   threadId: string;
   state: string | null;
