@@ -77,17 +77,17 @@ test('conversation owner is required for watch data, final-answer actions, and A
   assert.doesNotMatch(source, /acceptStoredItems|setEvents\(.*newValue/);
 });
 
-test('通知クリアは確認後、現在会話のevent ID snapshotだけを削除し監視ACKを維持する', async () => {
+test('通知クリアは確認後、現在会話の共通snapshotだけを削除して監視を残す', async () => {
   const [source, card] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8')]);
   assert.match(card, /通知をクリア/);
   assert.match(card, /onClick=\{onClear\}/);
   assert.match(source, /監視登録は残ります/);
-  assert.match(source, /window\.confirm\(`現在の会話に属する終了通知/);
-  assert.match(source, /currentEvents\.filter\(\(event\) => event\.ownerConversationId === ownerConversationId\)/);
-  assert.match(source, /type: CODEX_BRIDGE_WATCH_CLEAR_EVENTS,[\s\S]*?conversationId: ownerConversationId,[\s\S]*?eventIds: batch/);
-  assert.match(source, /clearCodexBridgeEventIds\(eventIds/);
+  assert.match(source, /notificationSnapshot\?\.conversationId === ownerConversationId/);
+  assert.match(source, /window\.confirm\(`現在の会話に属する通知/);
+  assert.match(source, /onClearNotifications\(snapshot\)/);
+  assert.match(card, /notificationStatus !== 'ready' \|\| busyKey !== '' \|\| notifications\.length === 0/);
   assert.match(source, /clearInFlight\.current/);
-  assert.match(source, /setEventOperationMessage\(`現在の会話の終了通知/);
+  assert.match(source, /setEventOperationMessage\(`現在の会話の通知/);
   const acknowledger = await readFile(acknowledgerPath, 'utf8');
   assert.match(acknowledger, /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
 });
@@ -214,8 +214,8 @@ test('retained or connection-mismatched data cannot launch stale operations', as
   ]);
   assert.match(source, /if \(!listAvailable \|\| item\.connectionId !== currentConnectionId\) return/);
   assert.match(watchList, /disabled=\{!actionsAvailable \|\| !sameConnection\}/);
-  assert.match(card, /disabled=\{!listAvailable \|\| busyKey !== '' \|\| events\.length === 0\}/);
-  assert.match(card, /通知件数は未取得です/);
+  assert.match(card, /disabled=\{notificationStatus !== 'ready' \|\| busyKey !== '' \|\| notifications\.length === 0\}/);
+  assert.match(card, /Codexの終了通知イベントは未取得です/);
   assert.match(card, /disabled=\{!listAvailable \|\| answerBusy/);
   assert.match(card, /disabled=\{!listAvailable\}/);
   assert.match(answers, /if \(!options\.isCurrent\(event\)\) return/);

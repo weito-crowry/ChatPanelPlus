@@ -19,8 +19,8 @@ export interface TabCompletionIndicatorOptions {
 export class TabCompletionIndicator {
   private readonly options: TabCompletionIndicatorOptions;
   private answerUnread = false;
-  private codexUnread = false;
-  private codexConversationId: string | null = null;
+  private notificationUnread = false;
+  private notificationConversationId: string | null = null;
   private disposed = false;
   private baseTitle = '';
   private lastWrittenTitle: string | null = null;
@@ -40,42 +40,42 @@ export class TabCompletionIndicator {
 
   onAnswerCompleted(): void {
     if (this.disposed || this.options.document.visibilityState !== 'hidden' || this.answerUnread) return;
-    const alreadyMarked = this.hasUnreadMarker();
     this.answerUnread = true;
-    if (!alreadyMarked) this.baseTitle = this.options.document.title;
     this.blinkPhase = 0;
     this.blinkTogglesRemaining = BLINK_TOGGLE_COUNT;
     this.activate();
-    this.writeMarkedTitle();
     this.ensureAttentionIcon();
     this.scheduleBlink();
   }
 
-  setCodexUnreadNotifications(conversationId: string | null, count: number | null): void {
+  setUnreadNotificationCount(conversationId: string | null, count: number | null): void {
     if (this.disposed) return;
-    const alreadyMarked = this.hasUnreadMarker();
-    if (conversationId !== this.codexConversationId) {
-      this.codexConversationId = conversationId;
-      this.codexUnread = false;
+    let alreadyMarked = this.notificationUnread;
+    if (conversationId !== this.notificationConversationId) {
+      this.notificationConversationId = conversationId;
+      this.notificationUnread = false;
+      if (alreadyMarked) this.clearTitleMarker();
+      alreadyMarked = false;
     }
-    if (conversationId && Number.isSafeInteger(count) && (count ?? -1) >= 0) this.codexUnread = count! > 0;
-    if (this.hasUnreadMarker()) {
+    if (conversationId && Number.isSafeInteger(count) && (count ?? -1) >= 0) this.notificationUnread = count! > 0;
+    if (this.notificationUnread) {
       if (!alreadyMarked) this.baseTitle = this.options.document.title;
       this.activate();
       this.writeMarkedTitle();
       if (this.answerUnread) this.ensureAttentionIcon();
-      else this.removeAttentionIcon();
       return;
     }
-    this.deactivateAndRestore();
+    if (alreadyMarked) this.clearTitleMarker();
+    if (this.answerUnread) this.activate();
+    else this.deactivateAndRestore();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.answerUnread = false;
-    this.codexUnread = false;
-    this.codexConversationId = null;
+    this.notificationUnread = false;
+    this.notificationConversationId = null;
     this.deactivateAndRestore();
   }
 
@@ -139,15 +139,15 @@ export class TabCompletionIndicator {
   }
 
   private onHeadStructureChanged(): void {
-    if (!this.hasUnreadMarker()) return;
+    if (!this.notificationUnread && !this.answerUnread) return;
     this.connectHeadObserver();
-    this.syncTitleFromSite();
+    if (this.notificationUnread) this.syncTitleFromSite();
     if (this.answerUnread) this.ensureAttentionIcon();
   }
 
   private onHeadMutated(): void {
-    if (!this.hasUnreadMarker()) return;
-    this.syncTitleFromSite();
+    if (!this.notificationUnread && !this.answerUnread) return;
+    if (this.notificationUnread) this.syncTitleFromSite();
     if (this.answerUnread) this.ensureAttentionIcon();
   }
 
@@ -205,7 +205,7 @@ export class TabCompletionIndicator {
     }, BLINK_INTERVAL_MS);
   }
 
-  private hasUnreadMarker(): boolean { return this.answerUnread || this.codexUnread; }
+  private hasUnreadMarker(): boolean { return this.notificationUnread; }
 
   private activate(): void {
     this.attachLifecycleListeners();
@@ -251,6 +251,14 @@ export class TabCompletionIndicator {
   private removeAttentionIcon(): void {
     this.iconLink?.remove();
     this.iconLink = null;
+  }
+
+  private clearTitleMarker(): void {
+    this.restoreTitleIfOwnedValueIsStillCurrent();
+    this.baseTitle = '';
+    this.lastWrittenTitle = null;
+    this.lastTitleElement = null;
+    this.titleElementCreatedByIndicator = false;
   }
 
   private restoreTitleIfOwnedValueIsStillCurrent(): void {

@@ -77,6 +77,7 @@ test('統計監視はsubmitを観測するだけで送信を止めず、統計UI
   ]);
   assert.match(controller, /form\.addEventListener\('submit', this\.onComposerSubmit, true\)/);
   assert.doesNotMatch(controller, /preventDefault|stopPropagation|\.click\(\)|sendMessage/);
-  assert.doesNotMatch(component, /sendMessage|\.click\(\)|key === ['"]Enter['"]/);
+  assert.doesNotMatch(component, /\.click\(\)|key === ['"]Enter['"]|form\.submit\(/);
+  assert.match(component, /type: CONVERSATION_NOTIFICATIONS_REGISTER/);
   assert.match(component, /type="button"/);
 });

@@ -220,10 +220,10 @@ test('表示中に確定した完了ではタイトルやfaviconを変更しな�
   assert.equal(h.document.listenerCount(), 0);
 });
 
-test('非表示完了はローカルSVG faviconと未確認タイトルを追加する', () => {
+test('非表示完了はローカルSVG faviconを追加し、タイトルを直接変更しない', () => {
   const h = createHarness();
   h.indicator.onAnswerCompleted();
-  assert.equal(h.document.title, '● ChatGPT');
+  assert.equal(h.document.title, 'ChatGPT');
   assert.equal(iconLinks(h.head).length, 2);
   const marked = indicatorLink(h.head);
   assert.ok(marked);
@@ -242,35 +242,35 @@ test('複数完了でも点滅timerは一つで、3往復後は未確認favicon�
   assert.equal(h.window.timers.size, 1);
   for (let index = 0; index < 6; index += 1) {
     assert.equal(h.window.runNextTimer(), 500);
-    assert.equal(h.document.title, '● ChatGPT');
+    assert.equal(h.document.title, 'ChatGPT');
     assert.match(decodeURIComponent(link.href.split(',')[1] ?? ''), /<svg/);
     assert.equal(h.window.timers.size, index === 5 ? 0 : 1);
   }
   assert.equal(link.href, firstIcon);
 });
 
-test('遅延・停止中の点滅でもどちらのfavicon相も未確認印とタイトルを保つ', () => {
+test('遅延・停止中の点滅でもfaviconの未確認表示を保つ', () => {
   const h = createHarness();
   h.indicator.onAnswerCompleted();
   const link = indicatorLink(h.head);
   assert.ok(link);
   const firstIcon = link.href;
   assert.equal(h.window.timers.size, 1);
-  assert.equal(h.document.title, '● ChatGPT');
+  assert.equal(h.document.title, 'ChatGPT');
   const delay = h.window.runNextTimer();
   assert.equal(delay, 500);
   assert.notEqual(link.href, firstIcon);
-  assert.equal(h.document.title, '● ChatGPT');
+  assert.equal(h.document.title, 'ChatGPT');
   assert.equal(h.window.timers.size, 1);
   assert.match(link.href, /^data:image\/svg\+xml,/);
 });
 
-test('サイトが隠れている間に題名を変えると追従し、visible復帰で最新値へ戻す', async () => {
+test('サイトのtitle変更はそのまま保ち、visible復帰ではfaviconだけを解除する', async () => {
   const h = createHarness();
   h.indicator.onAnswerCompleted();
   h.document.title = 'New ChatGPT title';
   await flushMutations();
-  assert.equal(h.document.title, '● New ChatGPT title');
+  assert.equal(h.document.title, 'New ChatGPT title');
   h.document.visibilityState = 'visible';
   h.document.dispatch('visibilitychange');
   assert.equal(h.document.title, 'New ChatGPT title');
@@ -279,14 +279,14 @@ test('サイトが隠れている間に題名を変えると追従し、visible�
   assert.equal(h.document.listenerCount(), 0);
 });
 
-test('SPAのtitle変更中はhiddenマークを保ち、focus・pageshowはvisible時だけ解除する', async () => {
+test('SPA title変更中もタイトルへ回答通知を足さず、focus・pageshowはfaviconだけを解除する', async () => {
   const h = createHarness();
   h.indicator.onAnswerCompleted();
   h.document.title = 'Another conversation';
   await flushMutations();
-  assert.equal(h.document.title, '● Another conversation');
+  assert.equal(h.document.title, 'Another conversation');
   h.window.dispatch('focus');
-  assert.equal(h.document.title, '● Another conversation');
+  assert.equal(h.document.title, 'Another conversation');
   h.document.visibilityState = 'visible';
   h.window.dispatch('focus');
   assert.equal(h.document.title, 'Another conversation');
@@ -313,7 +313,7 @@ test('faviconがないページにも追加でき、複数faviconとサイト変
   const noIcon = createHarness({ title: null, icons: [] });
   noIcon.indicator.onAnswerCompleted();
   assert.ok(indicatorLink(noIcon.head));
-  assert.equal(noIcon.document.title, '● ');
+  assert.equal(noIcon.document.title, '');
   noIcon.document.visibilityState = 'visible';
   noIcon.document.dispatch('visibilitychange');
   assert.equal(noIcon.document.title, '');
@@ -355,7 +355,7 @@ test('head交換後もサイトのtitle/faviconを保護して専用linkを管�
   h.head.remove();
   h.document.documentElement.appendChild(replacement);
   await flushMutations();
-  assert.equal(h.document.title, '● SPA document title');
+  assert.equal(h.document.title, 'SPA document title');
   assert.ok(indicatorLink(replacement));
   h.document.visibilityState = 'visible';
   h.document.dispatch('visibilitychange');
@@ -420,7 +420,7 @@ test('音OFF・音量0でも未表示タブ通知を出し、再生失敗でも�
     playSound: () => { offSoundCalls += 1; },
   });
   assert.equal(offSoundCalls, 0);
-  assert.equal(off.document.title, '● ChatGPT');
+  assert.equal(off.document.title, 'ChatGPT');
 
   const muted = createHarness();
   dispatchAnswerCompletionNotifications({
@@ -429,7 +429,7 @@ test('音OFF・音量0でも未表示タブ通知を出し、再生失敗でも�
     soundVolumePercent: 0,
     playSound: () => assert.fail('0%では音声要求しない'),
   });
-  assert.equal(muted.document.title, '● ChatGPT');
+  assert.equal(muted.document.title, 'ChatGPT');
 
   const failed = createHarness();
   dispatchAnswerCompletionNotifications({
@@ -438,7 +438,7 @@ test('音OFF・音量0でも未表示タブ通知を出し、再生失敗でも�
     soundVolumePercent: 60,
     playSound: () => { throw new Error('device unavailable'); },
   });
-  assert.equal(failed.document.title, '● ChatGPT');
+  assert.equal(failed.document.title, 'ChatGPT');
   assert.ok(indicatorLink(failed.head));
 });
 

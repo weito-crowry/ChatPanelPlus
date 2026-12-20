@@ -57,68 +57,72 @@ function createIndicator() {
   } };
 }
 
-test('Codex未確認通知はvisible/focusで解除せず、0件でタイトルだけを解除する', () => {
+test('共通未確認件数はvisible/focusで解除せず、確定0件でタイトルを解除する', () => {
   const h = createIndicator();
-  h.indicator.setCodexUnreadNotifications('conversation-a', 1);
+  h.indicator.setUnreadNotificationCount('conversation-a', 1);
   assert.equal(h.document.title, '● ChatGPT');
   assert.equal(h.head.children.filter((node) => node.tagName === 'LINK').length, 1);
   h.document.dispatch('visibilitychange'); h.window.dispatch('focus');
   assert.equal(h.document.title, '● ChatGPT');
-  h.indicator.setCodexUnreadNotifications('conversation-a', null);
+  h.indicator.setUnreadNotificationCount('conversation-a', null);
   assert.equal(h.document.title, '● ChatGPT');
-  h.indicator.setCodexUnreadNotifications('conversation-a', 0);
+  h.indicator.setUnreadNotificationCount('conversation-a', 0);
   assert.equal(h.document.title, 'ChatGPT');
 });
 
-test('ChatGPT回答未読とCodex通知を独立保持し、どちらかが残る間は●を一つだけ表示する', () => {
+test('回答faviconと共通タイトル件数は独立し、focusはタイトル●を解除しない', () => {
   const h = createIndicator();
   h.document.visibilityState = 'hidden';
-  h.indicator.setCodexUnreadNotifications('conversation-a', 2);
+  h.indicator.setUnreadNotificationCount('conversation-a', 2);
   h.indicator.onAnswerCompleted();
   assert.equal(h.document.title, '● ChatGPT');
   assert.equal(h.head.children.filter((node) => node.tagName === 'LINK').length, 2);
-  h.indicator.setCodexUnreadNotifications('conversation-a', 0);
-  assert.equal(h.document.title, '● ChatGPT');
+  h.indicator.setUnreadNotificationCount('conversation-a', 0);
+  assert.equal(h.document.title, 'ChatGPT');
   h.document.visibilityState = 'visible'; h.document.dispatch('visibilitychange');
   assert.equal(h.document.title, 'ChatGPT');
   assert.equal(h.head.children.filter((node) => node.tagName === 'LINK').length, 1);
 });
 
-test('会話切替で旧Codex印を外し、同会話の未取得は既知の未確認状態を維持する', () => {
+test('会話切替で旧通知印を外し、同会話の未取得は既知の未確認状態を維持する', () => {
   const h = createIndicator();
-  h.indicator.setCodexUnreadNotifications('conversation-a', 1);
-  h.indicator.setCodexUnreadNotifications('conversation-a', null);
+  h.indicator.setUnreadNotificationCount('conversation-a', 1);
+  h.indicator.setUnreadNotificationCount('conversation-a', null);
   assert.equal(h.document.title, '● ChatGPT');
-  h.indicator.setCodexUnreadNotifications('conversation-b', null);
+  h.indicator.setUnreadNotificationCount('conversation-b', null);
   assert.equal(h.document.title, 'ChatGPT');
-  h.indicator.setCodexUnreadNotifications('conversation-b', 1);
+  h.indicator.setUnreadNotificationCount('conversation-b', 1);
   assert.equal(h.document.title, '● ChatGPT');
   h.indicator.dispose();
   assert.equal(h.document.title, 'ChatGPT');
 });
 
-test('Codex印が有効な間はサイトのSPA title更新に追従し、0件で最新titleを戻す', async () => {
+test('共通通知印が有効な間はサイトのSPA title更新に追従し、0件で最新titleを戻す', async () => {
   const h = createIndicator();
-  h.indicator.setCodexUnreadNotifications('conversation-a', 1);
+  h.indicator.setUnreadNotificationCount('conversation-a', 1);
   h.document.title = '別の会話';
   h.notifyMutations();
   await Promise.resolve(); await Promise.resolve();
   assert.equal(h.document.title, '● 別の会話');
-  h.indicator.setCodexUnreadNotifications('conversation-a', 0);
+  h.indicator.setUnreadNotificationCount('conversation-a', 0);
   assert.equal(h.document.title, '別の会話');
 });
 
-test('既存watch summaryから現在会話の正規件数をタイトル管理器へ渡す', async () => {
-  const [panel, stats, watch, watchRequest] = await Promise.all([
+test('worker共通snapshotから現在会話の正規件数をタイトル管理器へ渡す', async () => {
+  const [panel, stats, watch, watchRequest, notificationHook] = await Promise.all([
     read('../src/content/PanelView.tsx'), read('../src/content/ConversationStatistics.tsx'),
     read('../src/content/CodexBridgeWatchPanel.tsx'),
     read('../src/content/codexbridge-watch-list-request.ts'),
+    read('../src/content/useConversationNotifications.ts'),
   ]);
-  assert.match(panel, /codexUnreadCount/);
-  assert.match(stats, /setCodexUnreadNotifications\(/);
-  assert.match(stats, /tabCompletionIndicator\.current = indicator;[\s\S]*?syncCodexUnreadTitle\(indicator, codexUnreadConversationId, codexUnreadCount\)/);
-  assert.match(stats, /function syncCodexUnreadTitle\(/);
+  assert.match(panel, /unreadNotificationCount/);
+  assert.match(stats, /setUnreadNotificationCount\(/);
+  assert.match(stats, /tabCompletionIndicator\.current = indicator;[\s\S]*?syncUnreadNotificationTitle\(indicator, notificationConversationId, unreadNotificationCount\)/);
+  assert.match(stats, /function syncUnreadNotificationTitle\(/);
   assert.match(stats, /conversationIdFromPath\(window\.location\.pathname\)/);
   assert.match(watchRequest, /CODEX_BRIDGE_WATCH_LIST/);
   assert.match(watch, /subscribeCodexBridgeWatchStorageChanges/);
+  assert.match(notificationHook, /CONVERSATION_NOTIFICATIONS_GET/);
+  assert.match(notificationHook, /CODEX_BRIDGE_THREAD_MONITOR_STORAGE_KEY/);
+  assert.match(stats, /CONVERSATION_NOTIFICATIONS_REGISTER/);
 });

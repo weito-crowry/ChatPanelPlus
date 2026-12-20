@@ -10,6 +10,7 @@ import type { CodexBridgeWatchSummary } from './codexbridge-watch-summary.ts';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import { projectIdFromPathname } from '../shared/project-route.ts';
 import type { PanelRefreshSnapshot } from './panel-refresh-coordinator.ts';
+import { useConversationNotifications } from './useConversationNotifications.ts';
 
 function refreshStatusLabel(snapshot: PanelRefreshSnapshot, now: number): string {
   const remaining = snapshot.nextRetryAt === null ? null : Math.max(0, Math.ceil((snapshot.nextRetryAt - now) / 1_000));
@@ -76,14 +77,14 @@ export function PanelView({
   const [bridgeConnection, setBridgeConnection] = useState<BridgeConnection>({ state: 'loading', targetId: null, targetName: null });
   const [runningSummary, setRunningSummary] = useState<RunningThreadSummary>({ targetId: null, threads: null, status: 'loading' });
   const [bridgeSummary, setBridgeSummary] = useState<CodexBridgeWatchSummary | null>(null);
-  const [acknowledgeEvents, setAcknowledgeEvents] = useState<(() => void) | null>(null);
   const routeConversationId = conversationIdFromPath(window.location.pathname);
+  const notifications = useConversationNotifications(routeConversationId);
+  const currentNotificationSnapshot = notifications.snapshot?.conversationId === routeConversationId
+    ? notifications.snapshot : null;
+  const notificationStatus = notifications.conversationId === routeConversationId ? notifications.status : 'loading';
   const currentBridgeSummary = bridgeSummary?.conversationId === routeConversationId && routeConversationId ? bridgeSummary : null;
-  const codexUnreadCount = currentBridgeSummary?.status === 'ready' ? currentBridgeSummary.unacknowledgedThreadCount : null;
+  const unreadNotificationCount = currentNotificationSnapshot?.unreadCount ?? null;
   const updateBridgeSummary = useCallback((summary: CodexBridgeWatchSummary | null) => setBridgeSummary(summary), []);
-  const updateAcknowledgeHandler = useCallback((handler: (() => void) | null) => {
-    setAcknowledgeEvents(() => handler);
-  }, []);
   const updateBridgeConnection = useCallback((connection: BridgeConnection) => setBridgeConnection(connection), []);
   const updateRunningSummary = useCallback((summary: RunningThreadSummary) => setRunningSummary(summary), []);
   return (
@@ -107,8 +108,8 @@ export function PanelView({
               answerCompletionSoundId={answerCompletionSoundId}
               answerCompletionSoundVolumePercent={answerCompletionSoundVolumePercent}
               conversationId={conversationId}
-              codexUnreadConversationId={routeConversationId}
-              codexUnreadCount={codexUnreadCount}
+              notificationConversationId={routeConversationId}
+              unreadNotificationCount={unreadNotificationCount}
               conversationMuted={conversationMuted}
               conversationMuteLoaded={muteLoaded}
               conversationMutePending={mutePending}
@@ -133,7 +134,10 @@ export function PanelView({
         </div>
         {currentViewState.minimized && <BridgeSummaryBar compact conversationId={routeConversationId}
           watchSummary={currentBridgeSummary} connection={bridgeConnection} runningSummary={runningSummary}
-          onAcknowledgeEvents={acknowledgeEvents ?? undefined}
+          notificationSnapshot={currentNotificationSnapshot} notificationStatus={notificationStatus}
+          notificationOperationBusy={notifications.operationBusy}
+          notificationError={notifications.error}
+          onAcknowledgeNotifications={() => { void notifications.acknowledgeSnapshot(); }}
           panelRefreshStatus={refreshLabel === '表示情報を更新' ? null : refreshLabel} />}
       </header>
       <div className="panel-content" hidden={currentViewState.minimized}>
@@ -193,16 +197,23 @@ export function PanelView({
           </div>
         )}
         <BridgeSummaryBar conversationId={routeConversationId} watchSummary={currentBridgeSummary} connection={bridgeConnection}
-          runningSummary={runningSummary} onAcknowledgeEvents={acknowledgeEvents ?? undefined}
+          runningSummary={runningSummary}
+          notificationSnapshot={currentNotificationSnapshot} notificationStatus={notificationStatus}
+          notificationOperationBusy={notifications.operationBusy}
+          notificationError={notifications.error}
+          onAcknowledgeNotifications={() => { void notifications.acknowledgeSnapshot(); }}
           expanded={bridgeExpanded} onToggle={onToggleBridgeExpanded} />
         <div id="panel-bridge-details" className="panel-bridge-details" hidden={!bridgeExpanded}>
           <CodexBridgeList
             foregroundEnabled={!currentViewState.minimized} conversationId={conversationId}
             refreshCoordinator={refreshCoordinator}
+            notificationSnapshot={currentNotificationSnapshot}
+            notificationStatus={notificationStatus}
+            onClearNotifications={notifications.clearHistory}
             currentProjectId={projectIdFromPathname(window.location.pathname)}
             bridgeWatchSelection={bridgeWatchSelection} bridgeEventSelection={bridgeEventSelection}
             onSelectBridgeWatch={onSelectBridgeWatch} onSelectBridgeEvent={onSelectBridgeEvent}
-            onSummaryChange={updateBridgeSummary} onAcknowledgeEvents={updateAcknowledgeHandler}
+            onSummaryChange={updateBridgeSummary}
             onConnectionChange={updateBridgeConnection}
             onRunningSummaryChange={updateRunningSummary}
           />

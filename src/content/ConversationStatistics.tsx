@@ -18,6 +18,7 @@ import {
   publishCodexBridgeAutoWatchCompletionCheck,
 } from './codexbridge-auto-watch-completion.ts';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
+import { CONVERSATION_NOTIFICATIONS_REGISTER } from '../shared/conversation-notifications-protocol.ts';
 import { TabCompletionIndicator } from './tab-completion-indicator.ts';
 import { calculateStatisticsPopoverPlacement, type StatisticsPopoverPlacement } from './conversation-statistics-popover-position.ts';
 
@@ -41,11 +42,10 @@ const STORAGE_ERROR_TEXT: Record<StatisticsStorageError, string> = {
 
 function formatCount(value: number): string { return new Intl.NumberFormat('ja-JP').format(value); }
 
-function syncCodexUnreadTitle(indicator: TabCompletionIndicator, summaryConversationId: string | null, count: number | null): void {
+function syncUnreadNotificationTitle(indicator: TabCompletionIndicator, summaryConversationId: string | null, count: number | null): void {
   const routeConversationId = conversationIdFromPath(window.location.pathname);
-  const ownerConversationId = summaryConversationId === routeConversationId ? summaryConversationId : routeConversationId;
-  indicator.setCodexUnreadNotifications(ownerConversationId,
-    ownerConversationId === summaryConversationId ? count : null);
+  indicator.setUnreadNotificationCount(routeConversationId,
+    summaryConversationId === routeConversationId ? count : null);
 }
 
 function soundOutputErrorMessage(reason: string): string {
@@ -72,8 +72,8 @@ function scanMessage(state: ConversationStatisticsViewState): string | null {
 
 export interface ConversationStatisticsProps {
   readonly conversationId?: string | null;
-  readonly codexUnreadConversationId?: string | null;
-  readonly codexUnreadCount?: number | null;
+  readonly notificationConversationId?: string | null;
+  readonly unreadNotificationCount?: number | null;
   readonly conversationMuted?: boolean;
   readonly conversationMuteLoaded?: boolean;
   readonly conversationMutePending?: boolean;
@@ -87,8 +87,8 @@ export interface ConversationStatisticsProps {
 
 export function ConversationStatistics({
   conversationId = null,
-  codexUnreadConversationId = null,
-  codexUnreadCount = null,
+  notificationConversationId = null,
+  unreadNotificationCount = null,
   conversationMuted = false,
   conversationMuteLoaded = false,
   conversationMutePending = false,
@@ -133,7 +133,7 @@ export function ConversationStatistics({
     player.setEnabled(soundEnabled.current);
     const indicator = new TabCompletionIndicator({ document, window });
     tabCompletionIndicator.current = indicator;
-    syncCodexUnreadTitle(indicator, codexUnreadConversationId, codexUnreadCount);
+    syncUnreadNotificationTitle(indicator, notificationConversationId, unreadNotificationCount);
     const active = new ConversationStatisticsController({
       document,
       window,
@@ -145,6 +145,17 @@ export function ConversationStatistics({
         );
       },
       onAnswerCompleted: (event, eventConversationId) => {
+        if (eventConversationId && conversationIdFromPath(window.location.pathname) === eventConversationId) {
+          try {
+            void chrome.runtime.sendMessage({
+              type: CONVERSATION_NOTIFICATIONS_REGISTER,
+              conversationId: eventConversationId,
+              turnKey: event.turnKey,
+              assistantMessageId: event.assistantMessageId,
+              completedAt: new Date().toISOString(),
+            }).catch(() => {});
+          } catch { /* Persistence failure does not affect sound or auto-watch processing. */ }
+        }
         try {
           const autoWatchResult = publishCodexBridgeAutoWatchCompletion(
             window.location.pathname, event, eventConversationId,
@@ -201,9 +212,9 @@ export function ConversationStatistics({
   }, []);
 
   useLayoutEffect(() => {
-    if (tabCompletionIndicator.current) syncCodexUnreadTitle(tabCompletionIndicator.current,
-      codexUnreadConversationId, codexUnreadCount);
-  }, [codexUnreadConversationId, codexUnreadCount]);
+    if (tabCompletionIndicator.current) syncUnreadNotificationTitle(tabCompletionIndicator.current,
+      notificationConversationId, unreadNotificationCount);
+  }, [notificationConversationId, unreadNotificationCount]);
 
   useEffect(() => {
     soundPlayer.current?.setEnabled(answerCompletionSoundEnabled);

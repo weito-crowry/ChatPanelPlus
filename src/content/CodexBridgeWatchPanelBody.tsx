@@ -12,6 +12,7 @@ import type { CodexBridgeWatchListFailureReason } from './codexbridge-watch-resp
 import type { WatchListRetrySnapshot } from './codexbridge-watch-list-retry.ts';
 import type { PanelRefreshCoordinator } from './panel-refresh-coordinator.ts';
 import type { ConversationPanelWatchSelection } from '../shared/conversation-panel-state-repository.ts';
+import type { UnifiedConversationNotificationSnapshot } from '../shared/conversation-notifications-protocol.ts';
 
 export type CodexBridgeWatchPanelBodyModel = Readonly<{
   selected: ConversationPanelWatchSelection | null;
@@ -44,6 +45,8 @@ export type CodexBridgeWatchPanelBodyModel = Readonly<{
   answerMessage: string;
   eventOperationMessage: string;
   displayedAnswer: CodexBridgeFinalAnswerResult | null;
+  notificationSnapshot: UnifiedConversationNotificationSnapshot | null;
+  notificationStatus: 'loading' | 'ready' | 'error';
 }>;
 
 type Props = Readonly<{
@@ -64,6 +67,8 @@ type Props = Readonly<{
 }>;
 
 export function CodexBridgeWatchPanelBody({ model, actions }: Props) {
+  const notificationEvents = model.notificationSnapshot?.notifications
+    .filter((notification) => notification.source === 'codex').map((notification) => notification.event) ?? [];
   return (
     <>
       <section className="codex-bridge-watch phase6-card phase6-card-b" aria-label="選択スレッド・監視中">
@@ -102,10 +107,12 @@ export function CodexBridgeWatchPanelBody({ model, actions }: Props) {
           currentConnectionId={model.currentConnectionId} selection={model.selected} threadCandidates={model.threadCandidates}
           busyKey={model.busyKey} actionsAvailable={model.listAvailable} onSelect={actions.selectWatch} onStop={actions.stop} />}
       </section>
-      <CodexBridgeNotificationCard conversationId={model.conversationId} events={model.currentEvents}
+      <CodexBridgeNotificationCard conversationId={model.conversationId} events={notificationEvents}
+        notifications={model.notificationSnapshot?.notifications ?? []}
+        notificationStatus={model.notificationStatus}
         selectedEvent={model.selectedEvent} selectedEventId={model.bridgeEventSelection}
         currentConnectionId={model.currentConnectionId} listAvailable={model.listAvailable}
-        busyKey={model.busyKey || (model.listLoading || model.listFailure || !model.currentConnectionId ? 'loading' : '')}
+        busyKey={model.busyKey}
         answerBusy={model.answerBusy} answerMessage={model.answerMessage} operationMessage={model.eventOperationMessage}
         displayedAnswer={model.displayedAnswer} threadLabel={actions.threadLabel}
         onAcknowledge={actions.acknowledge} onClear={actions.clear} onSelectEvent={actions.selectEvent}

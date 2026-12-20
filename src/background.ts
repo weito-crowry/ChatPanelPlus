@@ -50,6 +50,7 @@ import { CodexBridgeThreadMonitorStorage } from './background/thread-monitor-sto
 import { CodexBridgeTerminalEventDelivery } from './background/terminal-event-delivery.ts';
 import { CodexBridgeReadService } from './background/codexbridge-read-service.ts';
 import { CONFIG_STORAGE_KEY } from './shared/settings-repository.ts';
+import { isConversationNotificationsMessage } from './shared/conversation-notifications-protocol.ts';
 
 type OpenOptionsMessage = Readonly<{ type: 'OPEN_OPTIONS' }>;
 
@@ -79,6 +80,7 @@ function isCodexBridgePanelMessage(message: unknown): boolean {
 }
 
 function isCodexBridgeWatchMessage(message: unknown): boolean {
+  if (isConversationNotificationsMessage(message)) return true;
   return typeof message === 'object' && message !== null && 'type' in message
     && (message.type === CODEX_BRIDGE_WATCH_ACK_EVENTS || message.type === CODEX_BRIDGE_WATCH_CLEAR_EVENTS
       || message.type === CODEX_BRIDGE_WATCH_START || message.type === CODEX_BRIDGE_WATCH_STOP

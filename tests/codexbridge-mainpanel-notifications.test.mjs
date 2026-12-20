@@ -15,10 +15,11 @@ test('3 counters share summary snapshots in normal and compact bars; hover adds 
   assert.equal([...bar.matchAll(/<BridgeSummaryCounter\b/g)].length, 3);
   assert.match(panel, /<BridgeSummaryBar compact[\s\S]*?watchSummary=\{currentBridgeSummary\}/);
   assert.match(panel, /<BridgeSummaryBar conversationId=\{routeConversationId\}[\s\S]*?watchSummary=\{currentBridgeSummary\}/);
-  assert.match(panel, /onAcknowledgeEvents=\{acknowledgeEvents \?\? undefined\}/);
-  assert.match(list, /onAcknowledgeEvents=\{onAcknowledgeEvents\}/);
-  assert.match(watch, /onAcknowledgeEvents\s*,?\s*\}\s*\)/);
-  assert.match(acknowledger, /onAcknowledgeEvents\?\.\(handler\)/);
+  assert.match(panel, /notificationSnapshot=\{currentNotificationSnapshot\}/);
+  assert.match(panel, /onAcknowledgeNotifications=\{\(\) => \{ void notifications\.acknowledgeSnapshot\(\); \}\}/);
+  assert.match(list, /notificationSnapshot=\{notificationSnapshot\}/);
+  assert.match(watch, /onClearNotifications/);
+  assert.match(acknowledger, /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
   assert.doesNotMatch(counter, /chrome\.runtime\.sendMessage|CODEX_BRIDGE_MCP_GET_THREADS|CODEX_BRIDGE_WATCH_LIST/);
   assert.match(controller, /HOVER_OPEN_DELAY_MS\s*=\s*200/);
   assert.match(bar, /new BridgeSummaryPopoverController/);
@@ -44,14 +45,14 @@ test('通知counterは0・loading・operation中に無効、detailとcounterはo
     read('../src/content/CodexBridgeNotificationCard.tsx'),
     read('../src/content/useCodexBridgeEventAcknowledger.ts'),
   ]);
-  assert.match(bar, /currentSummary\?\.status === 'ready'/);
-  assert.match(bar, /unacknowledgedThreadCount === 0/);
-  assert.match(bar, /operationBusy/);
-  assert.match(bar, /currentSummary\?\.error && <p className="phase6-bridge-ack-error" role="alert">/);
+  assert.match(bar, /notificationStatus === 'ready' && currentNotifications/);
+  assert.match(bar, /currentNotifications\.unreadCount === 0/);
+  assert.match(bar, /notificationOperationBusy/);
+  assert.match(bar, /notificationStatus === 'error'/);
   assert.match(watch, /acknowledgeVisibleEvents/);
-  assert.match(watch, /onAcknowledgeEvents/);
   assert.match(acknowledger, /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
-  assert.match(watch, /CODEX_BRIDGE_WATCH_CLEAR_EVENTS/);
+  assert.match(watch, /onClearNotifications/);
+  assert.match(watch, /notificationSnapshot\?\.conversationId === ownerConversationId/);
   assert.match(watch, /CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER/);
   assert.match(presentation, /groupUnacknowledgedCodexBridgeEvents/);
   assert.match(summary, /input\.listConversationId !== conversationId/);
@@ -73,16 +74,19 @@ test('popoverはviewport内固定配置・内部scrollを使いShadow DOMのover
   assert.match(view, /hidden=\{!bridgeExpanded\}/);
 });
 
-test('Codex通知●の状態更新は既存TabCompletionIndicatorに集約し回答未読挙動を残す', async () => {
-  const [stats, indicator, panel] = await Promise.all([
+test('共通通知件数だけがタイトル●を制御し、回答完了faviconは独立維持する', async () => {
+  const [stats, indicator, panel, notificationHook] = await Promise.all([
     read('../src/content/ConversationStatistics.tsx'), read('../src/content/tab-completion-indicator.ts'),
     read('../src/content/PanelView.tsx'),
+    read('../src/content/useConversationNotifications.ts'),
   ]);
-  assert.match(panel, /codexUnreadCount/);
-  assert.match(stats, /setCodexUnreadNotifications\(/);
+  assert.match(panel, /unreadNotificationCount/);
+  assert.match(stats, /setUnreadNotificationCount\(/);
   assert.match(indicator, /answerUnread/);
-  assert.match(indicator, /codexUnread/);
-  assert.match(indicator, /answerUnread \|\| this\.codexUnread/);
+  assert.match(indicator, /notificationUnread/);
+  assert.doesNotMatch(indicator, /answerUnread \|\| this\.notificationUnread/);
   assert.match(indicator, /onVisibilityChange[\s\S]*?clearAnswerUnreadState/);
   assert.match(indicator, /if \(this\.answerUnread\) this\.ensureAttentionIcon/);
+  assert.match(notificationHook, /CONVERSATION_NOTIFICATIONS_GET/);
+  assert.match(stats, /CONVERSATION_NOTIFICATIONS_REGISTER/);
 });
