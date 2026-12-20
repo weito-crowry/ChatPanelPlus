@@ -2,7 +2,6 @@ import { DEFAULT_COMPLETION_SOUND_ID } from '../shared/answer-completion-sound-d
 import type { SoundAsset, SoundAssetsLoadResult } from '../shared/answer-completion-sound-assets.ts';
 import { isUserCompletionSoundId } from '../shared/answer-completion-sound-definitions.ts';
 import type { OutputDeviceLoadResult } from '../shared/answer-completion-output-device.ts';
-import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import {
   ANSWER_COMPLETION_SOUND_ROUTE,
   OFFSCREEN_PLAY_ANSWER_COMPLETION_SOUND,
@@ -11,6 +10,7 @@ import {
   type OffscreenPlaybackResult,
   type OffscreenAnswerCompletionSoundRequest,
 } from '../shared/answer-completion-output-device-protocol.ts';
+import { trustedConversation, type CurrentDocumentConversationVerifier } from './sender-verification-identity.ts';
 
 export interface OutputDevicePlaybackDependencies {
   readonly loadOutputDevice: () => Promise<OutputDeviceLoadResult>;
@@ -22,6 +22,7 @@ export interface OutputDevicePlaybackDependencies {
       | { readonly ok: true; readonly result: OffscreenPlaybackResult }
       | { readonly ok: false; readonly reason: 'muted' | 'mute-unavailable' }
     >;
+  readonly verifyCurrentDocument?: CurrentDocumentConversationVerifier;
 }
 
 export interface PlaybackMessageSender {
@@ -29,21 +30,16 @@ export interface PlaybackMessageSender {
   readonly origin?: string;
   readonly url?: string;
   readonly frameId?: number;
+  readonly documentId?: string;
   readonly tab?: { readonly id?: number; readonly url?: string };
 }
 
-function validSoundRequestSender(message: unknown, sender: PlaybackMessageSender, extensionId: string): boolean {
+async function validSoundRequestSender(message: unknown, sender: PlaybackMessageSender, extensionId: string,
+  verifyCurrentDocument?: CurrentDocumentConversationVerifier): Promise<boolean> {
   if (sender.id !== extensionId || !isAnswerCompletionSoundRequest(message)) return false;
   if (message.type === ANSWER_COMPLETION_SOUND_ROUTE) {
-    try {
-      if (!sender.tab?.url || new URL(sender.tab.url).origin !== 'https://chatgpt.com') return false;
-      if (message.conversationId === undefined) return true;
-      return sender.frameId === 0 && sender.url !== undefined
-        && new URL(sender.url).origin === 'https://chatgpt.com'
-        && conversationIdFromPath(new URL(sender.url).pathname) === message.conversationId
-        && conversationIdFromPath(new URL(sender.tab.url).pathname) === message.conversationId
-        && (sender.origin === undefined || sender.origin === 'https://chatgpt.com');
-    } catch { return false; }
+    const identity = await trustedConversation(sender, extensionId, message.conversationId, verifyCurrentDocument);
+    return identity !== null;
   }
   return sender.url?.startsWith(`chrome-extension://${extensionId}/`) === true;
 }
@@ -63,7 +59,7 @@ function playbackResult(result: OffscreenPlaybackResult): AnswerCompletionSoundR
 export function createOutputDevicePlaybackMessageHandler(dependencies: OutputDevicePlaybackDependencies) {
   return async (message: unknown, sender: PlaybackMessageSender, extensionId: string): Promise<AnswerCompletionSoundRouteResult | undefined> => {
     if (!isAnswerCompletionSoundRequest(message)) return undefined;
-    if (!validSoundRequestSender(message, sender, extensionId)) return undefined;
+    if (!await validSoundRequestSender(message, sender, extensionId, dependencies.verifyCurrentDocument)) return undefined;
     const muteState = async (): Promise<'allowed' | 'muted' | 'unavailable'> => {
       if (message.type !== ANSWER_COMPLETION_SOUND_ROUTE || message.conversationId === undefined) return 'allowed';
       if (!dependencies.loadConversationMute) return 'unavailable';

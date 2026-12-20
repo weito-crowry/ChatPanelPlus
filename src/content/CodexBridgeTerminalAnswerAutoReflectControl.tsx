@@ -93,8 +93,8 @@ export function CodexBridgeTerminalAnswerAutoReflectControl({ conversationId }: 
           && conversationRef.current === event.ownerConversationId
           && conversationIdFromPath(window.location.pathname) === event.ownerConversationId;
       },
-      readFinalAnswer: (eventId) => chrome.runtime.sendMessage({
-        type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId,
+      readFinalAnswer: (event) => chrome.runtime.sendMessage({
+        type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, conversationId: event.ownerConversationId,
       }),
       async readTemplate() {
         const result = await settingsRepository.current!.loadSettings();
@@ -102,10 +102,11 @@ export function CodexBridgeTerminalAnswerAutoReflectControl({ conversationId }: 
       },
       appendAnswer(text) { return appendTextAtEnd(text, getBrowserEditorEnvironment()); },
       wait: (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds)),
-      onResult(eventId, result) {
+      onResult(event, result) {
         setStatus(resultLabel(result));
         if (result.status === 'reflected') {
-          void chrome.runtime.sendMessage({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId }).catch(() => {});
+          void chrome.runtime.sendMessage({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId: event.eventId,
+            conversationId: event.ownerConversationId }).catch(() => {});
         }
       },
     });

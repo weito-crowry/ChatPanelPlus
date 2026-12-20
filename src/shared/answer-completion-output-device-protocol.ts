@@ -45,8 +45,9 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export function isAnswerCompletionSoundRequest(value: unknown): value is AnswerCompletionSoundRequest {
   if (!record(value) || Object.keys(value).some((key) => !['type', 'soundId', 'volumePercent', 'conversationId'].includes(key))) return false;
-  return (value.type === ANSWER_COMPLETION_SOUND_ROUTE || value.type === ANSWER_COMPLETION_SOUND_PREVIEW)
-    && (value.conversationId === undefined || (value.type === ANSWER_COMPLETION_SOUND_ROUTE && isConversationId(value.conversationId)))
+  return (value.type === ANSWER_COMPLETION_SOUND_ROUTE
+    ? isConversationId(value.conversationId)
+    : value.type === ANSWER_COMPLETION_SOUND_PREVIEW && value.conversationId === undefined)
     && typeof value.soundId === 'string'
     && (isBuiltinCompletionSoundId(value.soundId) || isUserCompletionSoundId(value.soundId))
     && Number.isInteger(value.volumePercent) && (value.volumePercent as number) >= 0 && (value.volumePercent as number) <= 100;

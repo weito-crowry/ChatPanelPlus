@@ -18,11 +18,11 @@ export type CodexBridgeAutoReflectResult = Readonly<{ status: 'reflected' }> | R
 
 export type CodexBridgeAutoReflectDependencies = Readonly<{
   isEligible: (event: CodexBridgeTerminalEventSavedMessage) => boolean;
-  readFinalAnswer: (eventId: string) => Promise<unknown>;
+  readFinalAnswer: (event: CodexBridgeTerminalEventSavedMessage) => Promise<unknown>;
   readTemplate: () => Promise<unknown>;
   appendAnswer: (text: string) => EditResult;
   wait: (milliseconds: number) => Promise<void>;
-  onResult: (eventId: string, result: CodexBridgeAutoReflectResult) => void;
+  onResult: (event: CodexBridgeTerminalEventSavedMessage, result: CodexBridgeAutoReflectResult) => void;
 }>;
 
 const PENDING_RETRY_DELAYS = [250, 500] as const;
@@ -41,12 +41,12 @@ export function createCodexBridgeTerminalAnswerAutoReflector(dependencies: Codex
   const conversationTails = new Map<string, Promise<void>>();
 
   async function process(event: CodexBridgeTerminalEventSavedMessage, enabledAtReceipt: boolean): Promise<void> {
-    const report = (result: CodexBridgeAutoReflectResult) => dependencies.onResult(event.eventId, result);
+    const report = (result: CodexBridgeAutoReflectResult) => dependencies.onResult(event, result);
     if (!enabledAtReceipt) { report({ status: 'not-reflected', reason: 'disabled' }); return; }
     for (let attempt = 0; attempt <= PENDING_RETRY_DELAYS.length; attempt += 1) {
       if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
       let response: unknown;
-      try { response = await dependencies.readFinalAnswer(event.eventId); }
+      try { response = await dependencies.readFinalAnswer(event); }
       catch { report({ status: 'not-reflected', reason: 'retrieval-failed' }); return; }
       if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
       const answer = parseCodexBridgeFinalAnswer(response);
@@ -102,7 +102,7 @@ export function createCodexBridgeTerminalAnswerAutoReflector(dependencies: Codex
       if (conversationTails.get(event.ownerConversationId) === tail) conversationTails.delete(event.ownerConversationId);
     });
     return task.then(() => true, () => {
-      dependencies.onResult(event.eventId, { status: 'not-reflected', reason: 'retrieval-failed' });
+      dependencies.onResult(event, { status: 'not-reflected', reason: 'retrieval-failed' });
       return true;
     });
   }

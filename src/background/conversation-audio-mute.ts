@@ -1,4 +1,4 @@
-import { conversationIdFromPath, isConversationId } from '../shared/conversation-route.ts';
+import { isConversationId } from '../shared/conversation-route.ts';
 import {
   conversationAudioMuteRequestType,
   GET_CONVERSATION_AUDIO_MUTE,
@@ -6,9 +6,10 @@ import {
   validateConversationAudioMuteValue,
   type ConversationAudioMuteValue,
 } from '../shared/conversation-audio-mute-protocol.ts';
+import type { SenderVerificationDiagnosticRecorder } from './sender-verification-diagnostics.ts';
+import { trustedConversation, type CurrentDocumentConversationVerifier } from './sender-verification-identity.ts';
 
 export const CONVERSATION_AUDIO_MUTE_SESSION_KEY_PREFIX = 'chatPanelPlus.answerCompletionMute.session.v1:';
-const CHATGPT_ORIGIN = 'https://chatgpt.com';
 
 export interface ConversationAudioMuteSessionLike {
   get(keys: string | string[] | null): Promise<Record<string, unknown>>;
@@ -21,6 +22,7 @@ export interface ConversationAudioMuteSenderLike {
   readonly origin?: string;
   readonly url?: string;
   readonly frameId?: number;
+  readonly documentId?: string;
   readonly tab?: { readonly id?: number; readonly url?: string };
 }
 
@@ -31,21 +33,6 @@ interface ReadResult {
 }
 
 interface ErrorResult { readonly ok: false; readonly reason: 'invalid-data' | 'storage-error' | 'sender-unverified' }
-
-function trustedIdentity(sender: ConversationAudioMuteSenderLike, extensionId: string, requestedId: unknown): { tabId: number; conversationId: string } | null {
-  const tabId = sender.tab?.id;
-  if (sender.id !== extensionId || sender.frameId !== 0 || !Number.isSafeInteger(tabId) || (tabId ?? -1) < 0
-    || !isConversationId(requestedId) || !sender.url || !sender.tab?.url) return null;
-  try {
-    const frameUrl = new URL(sender.url);
-    const tabUrl = new URL(sender.tab.url);
-    if (frameUrl.origin !== CHATGPT_ORIGIN || tabUrl.origin !== CHATGPT_ORIGIN
-      || conversationIdFromPath(frameUrl.pathname) !== requestedId
-      || conversationIdFromPath(tabUrl.pathname) !== requestedId
-      || (sender.origin !== undefined && sender.origin !== CHATGPT_ORIGIN)) return null;
-  } catch { return null; }
-  return { tabId: tabId!, conversationId: requestedId };
-}
 
 function sessionKey(tabId: number, conversationId: string): string {
   return `${CONVERSATION_AUDIO_MUTE_SESSION_KEY_PREFIX}${tabId}.${conversationId}`;
@@ -148,12 +135,16 @@ export function createConversationAudioMuteMessageHandler(
   store: ConversationAudioMuteStore,
   extensionId: string,
   onUpdated?: (tabId: number, conversationId: string, value: ConversationAudioMuteValue) => Promise<void>,
+  diagnostics?: SenderVerificationDiagnosticRecorder,
+  verifyCurrentDocument?: CurrentDocumentConversationVerifier,
 ) {
   return async (message: unknown, sender: ConversationAudioMuteSenderLike): Promise<ReadResult | ErrorResult | null> => {
     const type = conversationAudioMuteRequestType(message);
     if (!type || typeof message !== 'object' || message === null || !('conversationId' in message)) return null;
     const request = message as Record<string, unknown>;
-    const identity = trustedIdentity(sender, extensionId, request.conversationId);
+    const requestedId = typeof request.conversationId === 'string' ? request.conversationId : undefined;
+    const identity = await trustedConversation(sender, extensionId, requestedId, verifyCurrentDocument,
+      diagnostics ? { recorder: diagnostics, expectedConversationId: requestedId, kind: 'conversation-audio-mute' } : undefined);
     if (!identity) return { ok: false, reason: 'sender-unverified' };
     if (type === GET_CONVERSATION_AUDIO_MUTE) return store.load(identity.tabId, identity.conversationId);
     if (type !== SET_CONVERSATION_AUDIO_MUTE || typeof request.muted !== 'boolean') return null;

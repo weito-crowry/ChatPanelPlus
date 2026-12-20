@@ -26,7 +26,8 @@ test('現在ownerの明示解除後だけ一覧を再取得し、その操作の
     refreshList: async () => { refreshed += 1; },
     setBusyKey: (value: string | ((current: string) => string)) => { busy.push(typeof value === 'string' ? value : value('stop:watch')); },
   }));
-  assert.deepEqual(messages, [{ type: 'CODEX_BRIDGE_WATCH_STOP', connectionId: 'connection', targetId: 'target', threadId: 'thread' }]);
+  assert.deepEqual(messages, [{ type: 'CODEX_BRIDGE_WATCH_STOP', connectionId: 'connection', targetId: 'target', threadId: 'thread',
+    conversationId: 'conversation-a' }]);
   assert.equal(refreshed, 1);
   assert.deepEqual(busy, ['stop:watch', '']);
 });

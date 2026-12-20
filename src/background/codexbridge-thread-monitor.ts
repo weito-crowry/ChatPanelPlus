@@ -30,7 +30,7 @@ import {
   type CodexBridgeAutoWatchMessage,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import type { CodexBridgeAutoWatchRegistrationResult } from '../shared/codexbridge-thread-monitor-protocol.ts';
-import { conversationIdFromPath, isConversationId } from '../shared/conversation-route.ts';
+import { isConversationId } from '../shared/conversation-route.ts';
 import {
   CODEX_BRIDGE_OWNER_IDENTITY_PING,
   codexBridgeOwnerIdentityConversationId,
@@ -45,19 +45,15 @@ import {
   type CodexBridgeTerminalEventSavedHandler,
 } from './thread-monitor.ts';
 import type { CodexBridgeThreadMonitorStorage } from './thread-monitor-storage.ts';
+import type { SenderVerificationDiagnosticRecorder } from './sender-verification-diagnostics.ts';
+import { trustedConversation, type CodexBridgeSenderLike as SenderLike,
+  type CurrentDocumentConversationVerifier } from './sender-verification-identity.ts';
 import {
   verifyWorkflowRootTerminal,
   workflowTerminalMessage,
   workflowTerminalProjection,
 } from './workflow-root-terminal.ts';
 
-type SenderLike = Readonly<{
-  id?: string;
-  origin?: string;
-  url?: string;
-  frameId?: number;
-  tab?: { id?: number; url?: string };
-}>;
 type MonitorLike = Pick<CodexBridgeThreadMonitor, 'startWatch' | 'stopWatch' | 'listSnapshot' | 'read' | 'readEvent'
   | 'requestForegroundRefresh' | 'acknowledgeEvents' | 'clearEvents'> & Partial<Pick<CodexBridgeThreadMonitor,
     'readTerminalMessage' | 'saveTerminalMessage' | 'markTerminalMessageReflected'>>;
@@ -73,24 +69,21 @@ export type CodexBridgeThreadMonitorHandlerOptions = Readonly<{
   autoRegistration?: Pick<CodexBridgeAutoThreadRegistration, 'getStatus' | 'setEnabled' | 'getRunningCandidates'
     | 'registerCompletedAnswer' | 'stopWatch'> & Partial<Pick<CodexBridgeAutoThreadRegistration,
       'claimOwner' | 'registerCompletedAnswerWithDiagnostics' | 'acceptCompletionJob' | 'getCompletionJobStatus'>>;
+  senderVerificationDiagnostics?: SenderVerificationDiagnosticRecorder;
+  verifyCurrentDocument?: CurrentDocumentConversationVerifier;
+}>;
+
+type OwnerIdentityTabs = Readonly<{
+  get(tabId: number): Promise<unknown>;
+  sendMessage(tabId: number, message: unknown, options: { frameId: 0 } | { documentId: string }): Promise<unknown>;
 }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function pageOrigin(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function ownerTabMatchesConversation(
-  tabs: Readonly<{ get(tabId: number): Promise<unknown>; sendMessage(tabId: number, message: unknown, options: { frameId: number }): Promise<unknown> }>,
+  tabs: OwnerIdentityTabs,
   tabId: number,
   conversationId: string,
   timeoutMs = 1_000,
@@ -103,16 +96,18 @@ export type OwnerTabIdentityResult = Readonly<{ kind: 'identity'; conversationId
   | Readonly<{ kind: 'closed' | 'unknown' }>;
 
 export async function readOwnerTabIdentity(
-  tabs: Readonly<{ get(tabId: number): Promise<unknown>; sendMessage(tabId: number, message: unknown, options: { frameId: number }): Promise<unknown> }>,
+  tabs: OwnerIdentityTabs,
   tabId: number,
   timeoutMs: number,
+  documentId?: string,
 ): Promise<OwnerTabIdentityResult> {
   if (!Number.isSafeInteger(tabId) || tabId < 0) return { kind: 'unknown' };
   const nonce = crypto.randomUUID();
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const response = await Promise.race([
-      tabs.sendMessage(tabId, { type: CODEX_BRIDGE_OWNER_IDENTITY_PING, nonce }, { frameId: 0 }),
+      tabs.sendMessage(tabId, { type: CODEX_BRIDGE_OWNER_IDENTITY_PING, nonce },
+        documentId ? { documentId } : { frameId: 0 }),
       new Promise<null>((resolve) => { timeoutId = setTimeout(() => resolve(null), timeoutMs); }),
     ]);
     if (response === null) return await ownerTabAfterMissingReply(tabs, tabId);
@@ -134,7 +129,7 @@ async function ownerTabAfterMissingReply(
 }
 
 export async function ownerTabCanBeRebound(
-  tabs: Readonly<{ get(tabId: number): Promise<unknown>; sendMessage(tabId: number, message: unknown, options: { frameId: number }): Promise<unknown> }>,
+  tabs: OwnerIdentityTabs,
   tabId: number,
   conversationId: string,
   timeoutMs = 1_000,
@@ -147,20 +142,6 @@ export async function ownerTabCanBeRebound(
 function matchesTargetThread(targetId: string, threadId: string): boolean {
   const separator = threadId.indexOf('::');
   return separator < 0 || threadId.slice(0, separator) === targetId;
-}
-
-function trustedConversation(sender: SenderLike, extensionId: string, requestedConversationId?: string): { tabId: number; conversationId: string } | null {
-  const origin = 'https://chatgpt.com';
-  if (sender.id !== extensionId || !Number.isSafeInteger(sender.tab?.id) || (sender.tab?.id ?? -1) < 0
-    || sender.frameId !== 0 || pageOrigin(sender.tab?.url) !== origin || pageOrigin(sender.url) !== origin
-    || (sender.origin !== undefined && sender.origin !== origin)) return null;
-  try {
-    const frameConversationId = conversationIdFromPath(new URL(sender.url!).pathname);
-    const tabConversationId = conversationIdFromPath(new URL(sender.tab!.url!).pathname);
-    if (!isConversationId(frameConversationId) || frameConversationId !== tabConversationId
-      || (requestedConversationId !== undefined && requestedConversationId !== frameConversationId)) return null;
-    return { tabId: sender.tab!.id!, conversationId: frameConversationId };
-  } catch { return null; }
 }
 
 function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBridgeAutoWatchMessage {
@@ -206,13 +187,15 @@ function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBrid
       && matchesTargetThread(value.targetId, value.threadId);
   }
   if (value.type === CODEX_BRIDGE_WATCH_STOP || value.type === CODEX_BRIDGE_WATCH_READ) {
-    return keys.length === 4 && keys.includes('connectionId') && keys.includes('targetId') && keys.includes('threadId')
+    return keys.length === 5 && keys.includes('connectionId') && keys.includes('targetId') && keys.includes('threadId')
+      && isConversationId(value.conversationId)
       && isCodexBridgeWatchIdentifier(value.connectionId) && value.connectionId.length <= 96
       && isCodexBridgeWatchIdentifier(value.targetId) && isCodexBridgeWatchIdentifier(value.threadId)
       && matchesTargetThread(value.targetId, value.threadId);
   }
   if (value.type === CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER) {
-    return keys.length === 2 && isCodexBridgeWatchIdentifier(value.eventId) && value.eventId.length <= 96;
+    return keys.length === 3 && isCodexBridgeWatchIdentifier(value.eventId) && value.eventId.length <= 96
+      && isConversationId(value.conversationId);
   }
   if (value.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED) return isCodexBridgeWatchReflectedMessage(value);
   if (value.type === CODEX_BRIDGE_WATCH_ACK_EVENTS || value.type === CODEX_BRIDGE_WATCH_CLEAR_EVENTS) {
@@ -220,8 +203,10 @@ function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBrid
       && value.eventIds.length > 0 && value.eventIds.length <= CODEX_BRIDGE_WATCH_ACK_EVENT_IDS_LIMIT
       && value.eventIds.every((eventId) => isCodexBridgeWatchIdentifier(eventId) && eventId.length <= 96);
   }
-  return (value.type === CODEX_BRIDGE_WATCH_LIST || value.type === CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH)
-    && keys.length === 1;
+  if (value.type === CODEX_BRIDGE_WATCH_LIST || value.type === CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH) {
+    return keys.length === 2 && isConversationId(value.conversationId);
+  }
+  return false;
 }
 
 function summarize(items: readonly CodexBridgeWatchSnapshot[], events: CodexBridgeWatchListData['events']) {
@@ -275,12 +260,14 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
     | null
   > => {
     if (!isMessage(message)) return { ok: false, reason: 'invalid-request' };
-    const requestedConversationId = message.type === CODEX_BRIDGE_WATCH_START
-      || message.type === CODEX_BRIDGE_AUTO_WATCH_GET || message.type === CODEX_BRIDGE_AUTO_WATCH_SET
-      || message.type === CODEX_BRIDGE_AUTO_WATCH_GET_RUNNING_CANDIDATES
-      || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETED || message.type === CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS
-      ? message.conversationId : undefined;
-    const identity = trustedConversation(sender, options.extensionId, requestedConversationId);
+    const requestedConversationId = message.conversationId;
+    const listDiagnosticMessage = message.type === CODEX_BRIDGE_WATCH_LIST || message.type === CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH
+      ? message : null;
+    const identity = await trustedConversation(sender, options.extensionId, requestedConversationId,
+      options.verifyCurrentDocument,
+      listDiagnosticMessage && options.senderVerificationDiagnostics
+        ? { recorder: options.senderVerificationDiagnostics, expectedConversationId: listDiagnosticMessage.conversationId }
+        : undefined);
     if (!identity) return { ok: false, reason: 'sender-unverified' };
     try {
       if (message.type === CODEX_BRIDGE_AUTO_WATCH_GET) {
@@ -437,7 +424,7 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
       const connectionId = currentConnectionId(access);
       const { items: ownedItems, events: ownedEvents } = snapshot;
       return { ok: true, data: {
-        items: ownedItems, events: ownedEvents, currentConnectionId: connectionId,
+        ownerConversationId: identity.conversationId, items: ownedItems, events: ownedEvents, currentConnectionId: connectionId,
         summary: summarize(ownedItems, ownedEvents),
       } };
     } catch {
@@ -455,6 +442,7 @@ export function createDefaultCodexBridgeThreadMonitor(
   onOwnerClaim?: (identity: import('./thread-monitor-owner-lease.ts').CodexBridgeOwnerIdentity, tabId: number) => Promise<void>,
   storage?: CodexBridgeThreadMonitorStorage,
   readService: CodexBridgeReadService = createDefaultCodexBridgeReadService(),
+  senderVerificationDiagnostics?: SenderVerificationDiagnosticRecorder,
 ) {
   const resolveAccess = () => readService.resolveAccess();
 
@@ -468,7 +456,11 @@ export function createDefaultCodexBridgeThreadMonitor(
     onOwnerClaim,
   );
   const handleMessage = createCodexBridgeThreadMonitorMessageHandler({
-    extensionId, monitor, resolveAccess, loadOwnerMute, autoRegistration,
+    extensionId, monitor, resolveAccess, loadOwnerMute, autoRegistration, senderVerificationDiagnostics,
+    verifyCurrentDocument: async (tabId, conversationId, documentId) => {
+      const identity = await readOwnerTabIdentity(chrome.tabs, tabId, 1_000, documentId);
+      return identity.kind === 'identity' && identity.conversationId === conversationId;
+    },
   });
   return { monitor, autoRegistration, handleMessage };
 }

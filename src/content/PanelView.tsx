@@ -118,7 +118,7 @@ export function PanelView({
             />
           </div>
           <button type="button" className="panel-refresh-toggle" aria-label="表示情報を更新" title={refreshLabel}
-            onClick={onRefreshPanel} disabled={refreshSnapshot.status === 'refreshing'}>
+            onClick={onRefreshPanel}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.2 9a7 7 0 0 1 11.3-2.2L20 9M4 15l2.5 2.2A7 7 0 0 0 17.8 15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
           <span className="panel-refresh-status" role="status" aria-live="polite">{refreshLabel === '表示情報を更新' ? '' : refreshLabel}</span>

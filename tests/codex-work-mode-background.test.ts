@@ -38,8 +38,21 @@ const sender = (tabId: number, origin = 'https://chatgpt.com') => ({
   id: 'extension-id',
   origin,
   url: `${origin}/c/conversation-one`,
-  tab: { id: tabId },
+  tab: { id: tabId, url: `${origin}/c/conversation-one` },
   frameId: 0,
+});
+
+test('Codex Work ModeはSPAでsender.urlだけ旧routeの場合に現在tabとdocument identityを確認する', async () => {
+  const session = createSession();
+  const pings: unknown[] = [];
+  const handler = createCodexWorkModeMessageHandler(session.area, 'extension-id', undefined,
+    async (...args) => { pings.push(args); return true; });
+  const staleSender = { ...sender(41), documentId: 'document-A', url: 'https://chatgpt.com/c/conversation-old' };
+  assert.deepEqual(await handler({ type: 'SET_CODEX_WORK_MODE', conversationId: 'conversation-one', enabled: true }, staleSender), {
+    ok: true, value: { schemaVersion: 1, enabled: true },
+  });
+  assert.deepEqual(pings, [[41, 'conversation-one', 'document-A']]);
+  assert.equal(session.writes, 1);
 });
 
 test('session state is isolated by browser sender tab id and conversation id', async () => {
@@ -61,7 +74,10 @@ test('session state is isolated by browser sender tab id and conversation id', a
     conversationId: 'conversation-one',
     result: { ok: true, value: { schemaVersion: 1, enabled: true }, saved: true },
   });
-  assert.deepEqual(await handler({ type: 'GET_CODEX_WORK_MODE', conversationId: 'conversation-two' }, sender(41)), {
+  assert.deepEqual(await handler({ type: 'GET_CODEX_WORK_MODE', conversationId: 'conversation-two' }, {
+    ...sender(41), url: 'https://chatgpt.com/c/conversation-two',
+    tab: { id: 41, url: 'https://chatgpt.com/c/conversation-two' },
+  }), {
     ok: true, value: { schemaVersion: 1, enabled: false }, saved: false,
   });
   assert.deepEqual(await handler({ type: 'GET_CODEX_WORK_MODE', conversationId: 'conversation-one' }, sender(42)), {

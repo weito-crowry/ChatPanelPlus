@@ -350,29 +350,29 @@ test('timeout後に再試行が成功すれば正常応答へ戻り、真正な�
   const retry = coordinator.begin('conversation-A', 'manual');
   assert.ok(retry);
   const response = await sendWatchListRequestWithTimeout(() => Promise.resolve({
-    ok: true, data: { items: [], events: [], currentConnectionId: 'connection-A',
+    ok: true, data: { ownerConversationId: 'conversation-A', items: [], events: [], currentConnectionId: 'connection-A',
       summary: { watchingCount: 0, unacknowledgedThreadCount: 0 } },
   }), 25, timer.timers);
   assert.equal(response.kind, 'response');
   if (response.kind !== 'response') return;
-  const parsed = parseCodexBridgeWatchListResponse(response.response);
+  const parsed = parseCodexBridgeWatchListResponse(response.response, 'conversation-A');
   assert.equal(parsed.ok, true);
   if (parsed.ok) assert.deepEqual(parsed.data.summary, { watchingCount: 0, unacknowledgedThreadCount: 0 });
   coordinator.finish(retry, true);
-  never.resolve({ ok: true, data: { items: [], events: [], currentConnectionId: null,
+  never.resolve({ ok: true, data: { ownerConversationId: 'conversation-A', items: [], events: [], currentConnectionId: null,
     summary: { watchingCount: 0, unacknowledgedThreadCount: 0 } } });
 });
 
 test('sender拒否・保存失敗・不正応答は成功した空一覧と区別する', () => {
-  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'invalid-request' }),
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'invalid-request' }, 'conversation-A'),
     { ok: false, reason: 'invalid-request' });
-  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'sender-unverified' }),
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'sender-unverified' }, 'conversation-A'),
     { ok: false, reason: 'sender-unverified' });
-  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'storage-error' }),
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'storage-error' }, 'conversation-A'),
     { ok: false, reason: 'storage-error' });
-  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'permission-required' }),
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'permission-required' }, 'conversation-A'),
     { ok: false, reason: 'permission-required' });
-  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'unknown-temporary-error' }),
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'unknown-temporary-error' }, 'conversation-A'),
     { ok: false, reason: 'invalid-response' });
-  assert.deepEqual(parseCodexBridgeWatchListResponse(null), { ok: false, reason: 'invalid-response' });
+  assert.deepEqual(parseCodexBridgeWatchListResponse(null, 'conversation-A'), { ok: false, reason: 'invalid-response' });
 });

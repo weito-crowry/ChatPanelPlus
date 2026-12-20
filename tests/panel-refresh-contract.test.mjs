@@ -16,6 +16,7 @@ test('manual panel refresh uses read-only readers and leaves completion observer
     read('../src/content/codexbridge-watch-list-coordinator.ts'),
   ]);
   assert.match(view, /aria-label="表示情報を更新"[\s\S]*?onClick=\{onRefreshPanel\}/);
+  assert.doesNotMatch(view, /disabled=\{refreshSnapshot\.status === 'refreshing'\}/);
   assert.match(controller, /onRefreshPanel: \(\) => \{ void refreshCoordinator\.refresh\(\); \}/);
   const bridgeReader = list.slice(list.indexOf('async function refreshTargets'), list.indexOf("useEffect(() => refreshCoordinator.register('bridge'"));
   assert.match(bridgeReader, /CODEX_BRIDGE_MCP_GET_TARGETS/);

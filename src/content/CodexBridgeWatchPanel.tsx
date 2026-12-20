@@ -200,8 +200,8 @@ export function CodexBridgeWatchPanel({
     }
     let succeeded = false;
     try {
-      const parsed = await requestCodexBridgeWatchList(token.kind,
-        (type) => chrome.runtime.sendMessage({ type }));
+      const parsed = await requestCodexBridgeWatchList(token.kind, requestConversationId,
+        (type, conversationId) => chrome.runtime.sendMessage({ type, conversationId }));
       if (!coordinator.isCurrent(token) || conversationIdRef.current !== requestConversationId
         || routeGenerationRef.current !== token.routeGeneration
         || conversationIdFromPath(window.location.pathname) !== requestConversationId) return false;
@@ -401,6 +401,7 @@ export function CodexBridgeWatchPanel({
       const response: unknown = await chrome.runtime.sendMessage({
         type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER,
         eventId: event.eventId,
+        conversationId: currentConversationId,
       });
       if (generation !== answerGeneration.current || eventSelectionRef.current !== event.eventId
         || conversationIdRef.current !== currentConversationId

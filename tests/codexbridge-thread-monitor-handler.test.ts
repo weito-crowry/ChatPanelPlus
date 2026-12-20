@@ -17,8 +17,8 @@ import {
   type CodexBridgeTerminalEvent,
   type CodexBridgeWatchOwnerMute,
 } from '../src/shared/codexbridge-thread-monitor-protocol.ts';
-import { CODEX_BRIDGE_OWNER_IDENTITY_PONG } from '../src/shared/codexbridge-owner-identity.ts';
-import { createCodexBridgeThreadMonitorMessageHandler, ownerTabMatchesConversation } from '../src/background/codexbridge-thread-monitor.ts';
+import { createCodexBridgeThreadMonitorMessageHandler } from '../src/background/codexbridge-thread-monitor.ts';
+import { createSenderVerificationDiagnostics, type SenderVerificationDiagnosticEvent } from '../src/background/sender-verification-diagnostics.ts';
 
 const item: CodexBridgeWatchSnapshot = {
   watchId: 'watch-1', connectionId: 'sha256:abc', targetId: 'target-1', threadId: 'thread-1', enabled: true,
@@ -40,7 +40,8 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
   sourceEvents: readonly CodexBridgeTerminalEvent[] = [event], startTransferred = false, includeAuto = false,
   changeConnectionAfterRead = false, removeEventAfterRead = false,
   ownerClaim: 'current' | 'other-tab' | 'recovering' | 'storage-error' | 'connection-unavailable' = 'current',
-  includeDetailedRegistration = false) {
+  includeDetailedRegistration = false,
+  senderVerificationDiagnostics?: ReturnType<typeof createSenderVerificationDiagnostics>) {
   const calls: string[] = [];
   const requestedOwners: CodexBridgeWatchOwnerMute[] = [];
   let finalAnswerRead = false;
@@ -135,6 +136,10 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
       };
     },
     async loadOwnerMute() { return { ok: true as const, muted: false, revision: 0 }; },
+    ...(senderVerificationDiagnostics ? { senderVerificationDiagnostics } : {}),
+    async verifyCurrentDocument(tabId, conversationId, documentId) {
+      return tabId === 4 && conversationId.length > 0 && documentId === 'document-A';
+    },
     ...(includeAuto ? { autoRegistration } : {}),
   });
   return { handle, calls, requestedOwners, monitor, set accessIsCurrent(value: boolean) { accessIsCurrent = value; } };
@@ -150,10 +155,10 @@ const trustedSender = {
 
 test('only top-level ChatGPT senders can use the typed watch messages', async () => {
   const { handle, calls } = handlerFixture();
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, { ...trustedSender, frameId: 2 }), {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST, conversationId: 'test' }, { ...trustedSender, frameId: 2 }), {
     ok: false, reason: 'sender-unverified',
   });
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, { ...trustedSender, tab: { id: 4, url: 'https://example.com/' } }), {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST, conversationId: 'test' }, { ...trustedSender, tab: { id: 4, url: 'https://example.com/' } }), {
     ok: false, reason: 'sender-unverified',
   });
   assert.deepEqual(await handle({ type: 'ARBITRARY_FETCH', url: 'https://bridge.example' }, trustedSender), {
@@ -199,17 +204,17 @@ test('start, stop, read, list, and foreground refresh are explicit bounded opera
     ok: true, data: { item, created: true, transferred: false },
   });
   assert.deepEqual(await handle({
-    type: CODEX_BRIDGE_WATCH_STOP, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId,
+    type: CODEX_BRIDGE_WATCH_STOP, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId, conversationId: 'test',
   }, trustedSender), { ok: true, data: { removed: true } });
   assert.deepEqual(await handle({
-    type: CODEX_BRIDGE_WATCH_READ, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId,
+    type: CODEX_BRIDGE_WATCH_READ, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId, conversationId: 'test',
   }, trustedSender), { ok: true, data: item });
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, trustedSender), {
-    ok: true, data: { items: [item], events: [event], currentConnectionId: item.connectionId,
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST, conversationId: 'test' }, trustedSender), {
+    ok: true, data: { ownerConversationId: 'test', items: [item], events: [event], currentConnectionId: item.connectionId,
       summary: { watchingCount: 1, unacknowledgedThreadCount: 1 } },
   });
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }, trustedSender), {
-    ok: true, data: { items: [item], events: [event], currentConnectionId: item.connectionId,
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH, conversationId: 'test' }, trustedSender), {
+    ok: true, data: { ownerConversationId: 'test', items: [item], events: [event], currentConnectionId: item.connectionId,
       summary: { watchingCount: 1, unacknowledgedThreadCount: 1 } },
   });
   assert.deepEqual(calls, [
@@ -220,11 +225,35 @@ test('start, stop, read, list, and foreground refresh are explicit bounded opera
   ]);
 });
 
+test('LIST期待conversation IDは正式な認可・応答owner契約でSPA旧sender routeを復旧する', async () => {
+  const events: SenderVerificationDiagnosticEvent[] = [];
+  const diagnostics = createSenderVerificationDiagnostics({ sessionLabel: 'S-test', emit: (event) => events.push(event) });
+  const { handle, calls } = handlerFixture(item.connectionId, [item], [event], false, false,
+    false, false, 'current', false, diagnostics);
+  const staleSender = { ...trustedSender, url: 'https://chatgpt.com/c/test', documentId: 'document-A',
+    tab: { id: 4, url: 'https://chatgpt.com/c/conversation-B' } };
+  const response = await handle({ type: CODEX_BRIDGE_WATCH_LIST, conversationId: 'conversation-B' }, staleSender);
+  assert.equal(response?.ok, true);
+  assert.ok(calls.includes('snapshot:conversation-B'));
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.outcome, 'accepted');
+  assert.equal(events[0]?.expectedRouteLabel, 'R1');
+  assert.equal(events[0]?.senderRouteLabel, 'R2');
+  assert.equal(events[0]?.senderMatchesExpectedRoute, false);
+  assert.equal(events[0]?.tabMatchesExpectedRoute, true);
+  assert.equal(events[0]?.documentCheck, 'confirmed');
+  assert.ok(response?.ok && response.data && 'ownerConversationId' in response.data);
+  if (response?.ok && response.data && 'ownerConversationId' in response.data) {
+    assert.equal(response.data.ownerConversationId, 'conversation-B');
+  }
+  assert.deepEqual(events[0]?.failedConditions, []);
+});
+
 test('list snapshot does not report a connection from an invalidated local access generation', async () => {
   const fixture = handlerFixture();
   fixture.accessIsCurrent = false;
-  const response = await fixture.handle({ type: CODEX_BRIDGE_WATCH_LIST }, trustedSender);
-  assert.deepEqual(response, { ok: true, data: { items: [item], events: [event], currentConnectionId: null,
+  const response = await fixture.handle({ type: CODEX_BRIDGE_WATCH_LIST, conversationId: 'test' }, trustedSender);
+  assert.deepEqual(response, { ok: true, data: { ownerConversationId: 'test', items: [item], events: [event], currentConnectionId: null,
     summary: { watchingCount: 1, unacknowledgedThreadCount: 1 } } });
 });
 
@@ -266,19 +295,19 @@ test('trusted senderが別会話から登録を要求すると移管結果を返
 
 test('final answer requests read only saved exact events and require the current connection', async () => {
   const current = handlerFixture();
-  assert.deepEqual(await current.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId }, trustedSender), {
+  assert.deepEqual(await current.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, conversationId: 'test' }, trustedSender), {
     ok: true, data: { status: 'retrieved', text: 'final', completeness: 'unconfirmed' },
   });
   assert.deepEqual(current.calls, [`read-event:${event.eventId}`, `final:${event.targetId}:${event.threadId}:${event.turnId}`, `read-event:${event.eventId}`]);
 
   const changed = handlerFixture('sha256:other');
-  assert.deepEqual(await changed.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId }, trustedSender), {
+  assert.deepEqual(await changed.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, conversationId: 'test' }, trustedSender), {
     ok: true, data: { status: 'failed', reason: 'connection-changed' },
   });
   assert.deepEqual(changed.calls, [`read-event:${event.eventId}`]);
 
   const changedDuringRead = handlerFixture(item.connectionId, [item], [event], false, false, true);
-  assert.deepEqual(await changedDuringRead.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId }, trustedSender), {
+  assert.deepEqual(await changedDuringRead.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, conversationId: 'test' }, trustedSender), {
     ok: true, data: { status: 'failed', reason: 'connection-changed' },
   });
   assert.deepEqual(changedDuringRead.calls, [
@@ -286,13 +315,13 @@ test('final answer requests read only saved exact events and require the current
   ]);
 
   const removedDuringRead = handlerFixture(item.connectionId, [item], [event], false, false, false, true);
-  assert.deepEqual(await removedDuringRead.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId }, trustedSender), {
+  assert.deepEqual(await removedDuringRead.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, conversationId: 'test' }, trustedSender), {
     ok: true, data: { status: 'failed', reason: 'event-not-found' },
   });
 
   const invalid = handlerFixture();
   assert.deepEqual(await invalid.handle({
-    type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, threadId: 'arbitrary',
+    type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, threadId: 'arbitrary', conversationId: 'test',
   }, trustedSender), { ok: false, reason: 'invalid-request' });
   assert.deepEqual(invalid.calls, []);
 });
@@ -306,14 +335,16 @@ test('listとforeground refreshはowner会話だけを返し、watch read/stop�
     ownerTabId: undefined, ownerConversationId: undefined, ownerMuted: undefined, ownerMuteRevision: undefined };
   const { handle, calls } = handlerFixture(item.connectionId, [item, itemB, legacy], [event, eventB, legacyEvent]);
   const otherSender = { ...trustedSender, url: 'https://chatgpt.com/c/other', tab: { id: 8, url: 'https://chatgpt.com/c/other' } };
-  const expected = { items: [item], events: [event], currentConnectionId: item.connectionId,
+  const expected = { ownerConversationId: 'test', items: [item], events: [event], currentConnectionId: item.connectionId,
     summary: { watchingCount: 1, unacknowledgedThreadCount: 1 } };
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, trustedSender), { ok: true, data: expected });
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }, trustedSender), { ok: true, data: expected });
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_READ, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId }, otherSender), {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST, conversationId: 'test' }, trustedSender), { ok: true, data: expected });
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH, conversationId: 'test' }, trustedSender), { ok: true, data: expected });
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_READ, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId,
+    conversationId: 'other' }, otherSender), {
     ok: true, data: null,
   });
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_STOP, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId }, otherSender), {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_STOP, connectionId: item.connectionId, targetId: item.targetId, threadId: item.threadId,
+    conversationId: 'other' }, otherSender), {
     ok: true, data: { removed: false },
   });
   assert.deepEqual(calls.slice(0, 3), ['snapshot:test', 'foreground-request', 'snapshot:test']);
@@ -352,7 +383,7 @@ test('通知clearはtrusted sender会話のevent IDsだけ削除し、owner越�
 test('final-answerは別会話のevent IDから本文を取得しない', async () => {
   const { handle, calls } = handlerFixture();
   const otherSender = { ...trustedSender, url: 'https://chatgpt.com/c/other', tab: { id: 8, url: 'https://chatgpt.com/c/other' } };
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId }, otherSender), {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: event.eventId, conversationId: 'other' }, otherSender), {
     ok: true, data: { status: 'failed', reason: 'event-not-found' },
   });
   assert.deepEqual(calls, [`read-event:${event.eventId}`]);
@@ -360,7 +391,7 @@ test('final-answerは別会話のevent IDから本文を取得しない', async 
 
 test('sender URLの会話ID欠落・要求ID不一致は一覧・登録を拒否する', async () => {
   const { handle, calls } = handlerFixture();
-  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST, conversationId: 'test' }, {
     ...trustedSender, url: 'https://chatgpt.com/', tab: { id: 4, url: 'https://chatgpt.com/' },
   }), { ok: false, reason: 'sender-unverified' });
   assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_START, targetId: 'target-1', threadId: 'thread-1', conversationId: 'other' }, trustedSender), {
@@ -394,7 +425,7 @@ test('自動登録のGET/SET/completionはtrusted current conversationだけに�
   assert.deepEqual(await handle(completed, trustedSender), { ok: true, data: { registeredCount: 1, outcomes: [], accepted: true, jobStatus: 'complete' } });
   const mismatched = { ...trustedSender, url: 'https://chatgpt.com/c/other', tab: { id: 8, url: 'https://chatgpt.com/c/other' } };
   assert.deepEqual(await handle(completed, mismatched), { ok: false, reason: 'sender-unverified' });
-  await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }, trustedSender);
+  await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH, conversationId: 'test' }, trustedSender);
   assert.deepEqual(calls.slice(0, 7), [
     'auto:get:target-1:test:4',
     'auto:set:target-1:4:test:true',
@@ -465,16 +496,4 @@ test('completion handlerは詳細登録理由を互換フィールドと一緒�
     ok: true, data: { registeredCount: 0, outcomes: [{ reason: 'already-watching-same-owner', count: 1 }],
       accepted: true, jobStatus: 'complete' },
   });
-});
-
-test('owner tab routeはmain-frame content scriptが返す会話identityと一致するときだけ有効', async () => {
-  const tabs = { async sendMessage(tabId: number, message: { nonce: string }, options: { frameId: number }) {
-    assert.equal(options.frameId, 0);
-    return { type: CODEX_BRIDGE_OWNER_IDENTITY_PONG, nonce: message.nonce,
-      conversationId: tabId === 4 ? 'test' : 'other' };
-  }, async get(tabId: number) { return { id: tabId }; } };
-  assert.equal(await ownerTabMatchesConversation(tabs, 4, 'test'), true);
-  assert.equal(await ownerTabMatchesConversation(tabs, 4, 'other'), false);
-  assert.equal(await ownerTabMatchesConversation({ async sendMessage() { throw new Error('tab closed'); },
-    async get() { throw new Error('tab closed'); } }, 4, 'test'), false);
 });

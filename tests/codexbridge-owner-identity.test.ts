@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ownerTabCanBeRebound, ownerTabMatchesConversation } from '../src/background/codexbridge-thread-monitor.ts';
+import { ownerTabCanBeRebound, ownerTabMatchesConversation, readOwnerTabIdentity } from '../src/background/codexbridge-thread-monitor.ts';
 
 const PONG = 'CODEX_BRIDGE_OWNER_IDENTITY_PONG';
 
@@ -34,6 +34,32 @@ test('別conversationのidentity応答はowner確認に使わない', async () =
 
   assert.equal(await ownerTabMatchesConversation(tabs as never, 4, 'conversation-A'), false);
   assert.equal(requestCount, 1);
+});
+
+test('sender documentId指定時はnonce pingをそのdocumentだけへ送り、別document応答を拒否する', async () => {
+  let optionsSeen: unknown;
+  const tabs = {
+    async get() { return { id: 4 }; },
+    async sendMessage(_tabId: number, message: Record<string, unknown>, options: unknown) {
+      optionsSeen = options;
+      return { type: PONG, nonce: message.nonce, conversationId: 'conversation-A' };
+    },
+  };
+  assert.deepEqual(await readOwnerTabIdentity(tabs as never, 4, 100, 'document-secret-A'), {
+    kind: 'identity', conversationId: 'conversation-A',
+  });
+  assert.deepEqual(optionsSeen, { documentId: 'document-secret-A' });
+});
+
+test('owner tab routeはmain-frame content scriptが返す会話identityと一致するときだけ有効', async () => {
+  const tabs = { async sendMessage(tabId: number, message: { nonce: string }, options: { frameId?: number; documentId?: string }) {
+    assert.equal(options.frameId, 0);
+    return { type: PONG, nonce: message.nonce, conversationId: tabId === 4 ? 'test' : 'other' };
+  }, async get(tabId: number) { return { id: tabId }; } };
+  assert.equal(await ownerTabMatchesConversation(tabs, 4, 'test'), true);
+  assert.equal(await ownerTabMatchesConversation(tabs, 4, 'other'), false);
+  assert.equal(await ownerTabMatchesConversation({ async sendMessage() { throw new Error('tab closed'); },
+    async get() { throw new Error('tab closed'); } }, 4, 'test'), false);
 });
 
 test('閉じたtabと応答timeoutはowner確認失敗として返す', async () => {

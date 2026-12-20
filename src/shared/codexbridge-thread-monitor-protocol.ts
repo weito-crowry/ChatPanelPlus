@@ -226,12 +226,12 @@ export type CodexBridgeWatchSnapshot = Readonly<{
 
 export type CodexBridgeWatchMessage =
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_START; targetId: string; threadId: string; conversationId: string }>
-  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_STOP; connectionId: string; targetId: string; threadId: string }>
-  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_LIST }>
-  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_READ; connectionId: string; targetId: string; threadId: string }>
-  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }>
-  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER; eventId: string }>
-  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_MARK_REFLECTED; eventId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_STOP; connectionId: string; targetId: string; threadId: string; conversationId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_LIST; conversationId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_READ; connectionId: string; targetId: string; threadId: string; conversationId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH; conversationId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER; eventId: string; conversationId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_MARK_REFLECTED; eventId: string; conversationId: string }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_ACK_EVENTS; conversationId: string; eventIds: readonly string[] }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_CLEAR_EVENTS; conversationId: string; eventIds: readonly string[] }>;
 
@@ -278,6 +278,7 @@ export type CodexBridgeAutoWatchCandidateData = Readonly<{
 }>;
 
 export type CodexBridgeWatchListData = Readonly<{
+  ownerConversationId: string;
   items: readonly CodexBridgeWatchSnapshot[];
   events: readonly CodexBridgeTerminalEvent[];
   currentConnectionId: string | null;
@@ -392,11 +393,13 @@ export function isCodexBridgeWorkflowTerminalProjection(value: unknown): value i
 export function isCodexBridgeWatchReflectedMessage(value: unknown): value is Readonly<{
   type: typeof CODEX_BRIDGE_WATCH_MARK_REFLECTED;
   eventId: string;
+  conversationId: string;
 }> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const message = value as Record<string, unknown>;
-  return Object.keys(message).length === 2 && message.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED
-    && isCodexBridgeWatchIdentifier(message.eventId) && message.eventId.length <= 96;
+  return Object.keys(message).length === 3 && message.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED
+    && isCodexBridgeWatchIdentifier(message.eventId) && message.eventId.length <= 96
+    && isConversationId(message.conversationId);
 }
 
 export function isCodexBridgeWatchIdentifier(value: unknown): value is string {
@@ -463,38 +466,4 @@ export async function createCodexBridgeConnectionId(endpointValue: string): Prom
   return `sha256:${hex}`;
 }
 
-export function deriveCodexBridgeWatchTurnState(snapshot: CodexBridgeWatchSnapshot):
-  | 'unknown' | 'baseline' | 'running' | 'in_progress' | 'completed' | 'failed' | 'interrupted' | 'gap' {
-  if (snapshot.fetchOutcome !== 'ok') return 'unknown';
-  if (!snapshot.baselineCaptured) return 'unknown';
-  if (snapshot.statusState === 'not_loaded' || snapshot.statusState === 'unknown') return 'unknown';
-  if (snapshot.currentExecutionState === 'estimated_running') return 'unknown';
-
-  const executionState = snapshot.currentExecutionState;
-  const executionActive = executionState === 'running' || executionState === 'in_progress';
-  const executionEvidence = snapshot.currentExecutionEvidence?.toLowerCase() ?? '';
-  if (executionActive) {
-    if (executionEvidence !== 'live' || !snapshot.currentExecutionTurnId) return 'unknown';
-    if (snapshot.currentExecutionTurnId !== snapshot.lastObservedTurnId) return 'running';
-    if (snapshot.turnChange === 'gap') return 'gap';
-    return 'in_progress';
-  }
-  if (snapshot.currentExecutionTurnId
-    && snapshot.currentExecutionTurnId !== snapshot.lastObservedTurnId) return 'unknown';
-  if (snapshot.turnChange === 'gap') return 'gap';
-
-  if (snapshot.baselineTurnKind === 'none' && snapshot.turnChange === 'baseline'
-    && snapshot.lastObservedTurnId === null && snapshot.lastTurnStatus === null) return 'baseline';
-  if (snapshot.lastTurnStatus === null) return 'unknown';
-  if (snapshot.lastTurnStatus === 'in_progress') return 'in_progress';
-  if (!['completed', 'failed', 'interrupted'].includes(snapshot.lastTurnStatus)) return 'unknown';
-  if (snapshot.baselineTurnKind === 'unknown' || snapshot.lastObservedTurnId === null) return 'unknown';
-  if (snapshot.baselineTurnKind === 'none') {
-    return snapshot.turnChange === 'advanced' || snapshot.turnChange === 'same'
-      ? snapshot.lastTurnStatus : 'unknown';
-  }
-  if (snapshot.lastObservedTurnId !== snapshot.baselineTurnId) return snapshot.lastTurnStatus;
-  if (snapshot.baselineTurnStatus === 'completed' || snapshot.baselineTurnStatus === 'failed'
-    || snapshot.baselineTurnStatus === 'interrupted') return 'baseline';
-  return snapshot.lastTurnStatus;
-}
+export { deriveCodexBridgeWatchTurnState } from './codexbridge-watch-turn-state.ts';
