@@ -19,6 +19,7 @@ import {
 } from '../src/shared/codexbridge-thread-monitor-protocol.ts';
 import { CODEX_BRIDGE_OWNER_IDENTITY_PONG } from '../src/shared/codexbridge-owner-identity.ts';
 import { createCodexBridgeThreadMonitorMessageHandler, ownerTabMatchesConversation } from '../src/background/codexbridge-thread-monitor.ts';
+import { createSenderVerificationDiagnostics, type SenderVerificationDiagnosticEvent } from '../src/background/sender-verification-diagnostics.ts';
 
 const item: CodexBridgeWatchSnapshot = {
   watchId: 'watch-1', connectionId: 'sha256:abc', targetId: 'target-1', threadId: 'thread-1', enabled: true,
@@ -40,7 +41,8 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
   sourceEvents: readonly CodexBridgeTerminalEvent[] = [event], startTransferred = false, includeAuto = false,
   changeConnectionAfterRead = false, removeEventAfterRead = false,
   ownerClaim: 'current' | 'other-tab' | 'recovering' | 'storage-error' | 'connection-unavailable' = 'current',
-  includeDetailedRegistration = false) {
+  includeDetailedRegistration = false,
+  senderVerificationDiagnostics?: ReturnType<typeof createSenderVerificationDiagnostics>) {
   const calls: string[] = [];
   const requestedOwners: CodexBridgeWatchOwnerMute[] = [];
   let finalAnswerRead = false;
@@ -135,6 +137,7 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
       };
     },
     async loadOwnerMute() { return { ok: true as const, muted: false, revision: 0 }; },
+    ...(senderVerificationDiagnostics ? { senderVerificationDiagnostics } : {}),
     ...(includeAuto ? { autoRegistration } : {}),
   });
   return { handle, calls, requestedOwners, monitor, set accessIsCurrent(value: boolean) { accessIsCurrent = value; } };
@@ -218,6 +221,22 @@ test('start, stop, read, list, and foreground refresh are explicit bounded opera
     `read:${item.connectionId}:${item.targetId}:${item.threadId}`,
     'snapshot:test', 'foreground-request', 'snapshot:test',
   ]);
+});
+
+test('LISTの期待routeは診断専用で、sender認可・snapshot ownerを変更しない', async () => {
+  const events: SenderVerificationDiagnosticEvent[] = [];
+  const diagnostics = createSenderVerificationDiagnostics({ sessionLabel: 'S-test', emit: (event) => events.push(event) });
+  const { handle, calls } = handlerFixture(item.connectionId, [item], [event], false, false,
+    false, false, 'current', false, diagnostics);
+  const response = await handle({ type: CODEX_BRIDGE_WATCH_LIST, diagnosticExpectedConversationId: 'conversation-B' }, trustedSender);
+  assert.equal(response?.ok, true);
+  assert.ok(calls.includes('snapshot:test'));
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.outcome, 'accepted');
+  assert.equal(events[0]?.expectedRouteLabel, 'R1');
+  assert.equal(events[0]?.senderRouteLabel, 'R2');
+  assert.equal(events[0]?.senderMatchesExpectedRoute, false);
+  assert.deepEqual(events[0]?.failedConditions, []);
 });
 
 test('list snapshot does not report a connection from an invalidated local access generation', async () => {

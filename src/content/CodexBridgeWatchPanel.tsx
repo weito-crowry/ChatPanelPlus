@@ -200,8 +200,8 @@ export function CodexBridgeWatchPanel({
     }
     let succeeded = false;
     try {
-      const parsed = await requestCodexBridgeWatchList(token.kind,
-        (type) => chrome.runtime.sendMessage({ type }));
+      const parsed = await requestCodexBridgeWatchList(token.kind, requestConversationId,
+        (type, diagnosticExpectedConversationId) => chrome.runtime.sendMessage({ type, diagnosticExpectedConversationId }));
       if (!coordinator.isCurrent(token) || conversationIdRef.current !== requestConversationId
         || routeGenerationRef.current !== token.routeGeneration
         || conversationIdFromPath(window.location.pathname) !== requestConversationId) return false;

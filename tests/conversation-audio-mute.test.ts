@@ -7,12 +7,13 @@ import {
   removeConversationAudioMuteEntriesForTab,
   type ConversationAudioMuteSessionLike,
 } from '../src/background/conversation-audio-mute.ts';
+import { createSenderVerificationDiagnostics, type SenderVerificationDiagnosticEvent } from '../src/background/sender-verification-diagnostics.ts';
 import {
   GET_CONVERSATION_AUDIO_MUTE,
   SET_CONVERSATION_AUDIO_MUTE,
 } from '../src/shared/conversation-audio-mute-protocol.ts';
 
-function fixture() {
+function fixture(diagnostics?: ReturnType<typeof createSenderVerificationDiagnostics>) {
   const data: Record<string, unknown> = {};
   const removed: string[] = [];
   const session: ConversationAudioMuteSessionLike = {
@@ -27,7 +28,7 @@ function fixture() {
       for (const key of names) { removed.push(key); delete data[key]; }
     },
   };
-  const handler = createConversationAudioMuteMessageHandler(new ConversationAudioMuteStore(session), 'extension-id');
+  const handler = createConversationAudioMuteMessageHandler(new ConversationAudioMuteStore(session), 'extension-id', undefined, diagnostics);
   const sender = (tabId: number, url = 'https://chatgpt.com/c/conversation-A') => ({
     id: 'extension-id', frameId: 0, url,
     tab: { id: tabId, url },
@@ -75,6 +76,26 @@ test('sender.url・tab.url・要求conversation ID・frame ID不一致は拒否�
     ...valid, id: 'other-extension',
   }), { ok: false, reason: 'sender-unverified' });
   assert.deepEqual(fake.data, {});
+});
+
+test('mute sender diagnostics show URL/expected-route relations and document identity without logging raw IDs', async () => {
+  const events: SenderVerificationDiagnosticEvent[] = [];
+  const diagnostics = createSenderVerificationDiagnostics({ sessionLabel: 'S-test', emit: (event) => events.push(event) });
+  const fake = fixture(diagnostics);
+  const sender = { ...fake.sender(11), documentId: 'document-secret-A', url: 'https://chatgpt.com/c/conversation-B' };
+  assert.deepEqual(await fake.handler({ type: GET_CONVERSATION_AUDIO_MUTE, conversationId: 'conversation-A' }, sender), {
+    ok: false, reason: 'sender-unverified',
+  });
+  assert.deepEqual(fake.data, {});
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.outcome, 'rejected');
+  assert.equal(events[0]?.senderMatchesExpectedRoute, false);
+  assert.equal(events[0]?.tabMatchesExpectedRoute, true);
+  assert.equal(events[0]?.senderMatchesTabRoute, false);
+  assert.equal(events[0]?.documentIdPresent, true);
+  assert.ok(events[0]?.failedConditions.includes('requested-sender-route-mismatch'));
+  const serialized = JSON.stringify(events);
+  assert.doesNotMatch(serialized, /conversation-A|conversation-B|document-secret-A|https:\/\//);
 });
 
 test('tab終了時にそのtabのmuteだけをsessionから削除する', async () => {

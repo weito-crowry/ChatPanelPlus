@@ -44,6 +44,7 @@ import {
   CODEX_BRIDGE_WATCH_STOP,
 } from './shared/codexbridge-thread-monitor-protocol.ts';
 import { createDefaultCodexBridgeThreadMonitor, readOwnerTabIdentity } from './background/codexbridge-thread-monitor.ts';
+import { createSenderVerificationDiagnostics } from './background/sender-verification-diagnostics.ts';
 import { CodexBridgeSessionOwnerLeases } from './background/thread-monitor-owner-lease.ts';
 import { CodexBridgeThreadMonitorStorage } from './background/thread-monitor-storage.ts';
 import { CodexBridgeTerminalEventDelivery } from './background/terminal-event-delivery.ts';
@@ -107,6 +108,7 @@ const handleCodexBridgeMcpTest = createCodexBridgeMcpTestHandler({
 });
 const codexBridgeReadService = new CodexBridgeReadService({ sessionStorage: chrome.storage.session,
   permissions: chrome.permissions, settings: createChromeSettingsRepository() });
+const senderVerificationDiagnostics = createSenderVerificationDiagnostics();
 const handleCodexBridgePanel = createDefaultCodexBridgePanelHandler(chrome.runtime.id, codexBridgeReadService);
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -190,13 +192,14 @@ const codexBridgeThreadMonitor = createDefaultCodexBridgeThreadMonitor(chrome.ru
   return mute.ok ? { ok: true, muted: mute.value.muted, revision: mute.value.revision } : { ok: false };
 }, async (event) => { await codexBridgeTerminalEventDelivery.dispatch(event.eventId); }, codexBridgeOwnerLeases,
   (identity, tabId) => codexBridgeTerminalEventDelivery.resume(identity, tabId), codexBridgeThreadMonitorStorage,
-  codexBridgeReadService);
+  codexBridgeReadService, senderVerificationDiagnostics);
 const handleConversationAudioMute = createConversationAudioMuteMessageHandler(
   conversationAudioMuteStore,
   chrome.runtime.id,
   async (tabId, conversationId, value) => codexBridgeThreadMonitor.autoRegistration.updateOwnerMute(
     tabId, conversationId, value.muted, value.revision,
   ),
+  senderVerificationDiagnostics,
 );
 
 chrome.alarms.onAlarm.addListener((alarm) => {
