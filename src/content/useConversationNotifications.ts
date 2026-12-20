@@ -9,13 +9,15 @@ import {
 } from '../shared/conversation-notifications-protocol.ts';
 import { CODEX_BRIDGE_THREAD_MONITOR_STORAGE_KEY } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
+import {
+  applyConversationNotificationSnapshot,
+  beginConversationNotificationRefresh,
+  ConversationNotificationRefreshCoordinator,
+  failConversationNotificationRefresh,
+  type ConversationNotificationsState,
+} from './conversation-notification-refresh.ts';
 
-export type ConversationNotificationsState = Readonly<{
-  conversationId: string | null;
-  status: 'loading' | 'ready' | 'error';
-  snapshot: UnifiedConversationNotificationSnapshot | null;
-  error: string | null;
-}>;
+export type { ConversationNotificationsState } from './conversation-notification-refresh.ts';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -51,29 +53,34 @@ export function useConversationNotifications(conversationId: string | null) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const requestId = useRef(0);
+  const refreshCoordinator = useRef<ConversationNotificationRefreshCoordinator | null>(null);
+  if (!refreshCoordinator.current) refreshCoordinator.current = new ConversationNotificationRefreshCoordinator();
   const [operationBusy, setOperationBusy] = useState(false);
   const operationBusyRef = useRef(false);
 
   const refresh = useCallback(async () => {
-    const currentRequest = ++requestId.current;
     if (!conversationId) {
+      requestId.current += 1;
       setState({ conversationId: null, status: 'loading', snapshot: null, error: null });
       return;
     }
-    setState((current) => ({ conversationId, status: 'loading',
-      snapshot: current.conversationId === conversationId ? current.snapshot : null, error: null }));
-    try {
-      const response: unknown = await chrome.runtime.sendMessage({ type: CONVERSATION_NOTIFICATIONS_GET, conversationId });
-      if (currentRequest !== requestId.current || conversationIdFromPath(window.location.pathname) !== conversationId) return;
-      const data = isRecord(response) && response.ok === true ? readSnapshot(response.data, conversationId) : null;
-      if (!data) throw new Error('通知snapshotを取得できませんでした。');
-      setState({ conversationId, status: 'ready', snapshot: data, error: null });
-    } catch {
-      if (currentRequest !== requestId.current || conversationIdFromPath(window.location.pathname) !== conversationId) return;
-      setState((current) => ({ conversationId, status: 'error',
-        snapshot: current.conversationId === conversationId ? current.snapshot : null,
-        error: '通知snapshotを取得できませんでした。再試行してください。' }));
-    }
+    await refreshCoordinator.current!.request(conversationId, async (isLatest) => {
+      const currentRequest = ++requestId.current;
+      const isCurrent = () => currentRequest === requestId.current && isLatest()
+        && conversationIdFromPath(window.location.pathname) === conversationId;
+      setState((current) => beginConversationNotificationRefresh(current, conversationId));
+      try {
+        const response: unknown = await chrome.runtime.sendMessage({ type: CONVERSATION_NOTIFICATIONS_GET, conversationId });
+        if (!isCurrent()) return;
+        const data = isRecord(response) && response.ok === true ? readSnapshot(response.data, conversationId) : null;
+        if (!data) throw new Error('通知snapshotを取得できませんでした。');
+        setState((current) => isCurrent() ? applyConversationNotificationSnapshot(current, conversationId, data) : current);
+      } catch {
+        if (!isCurrent()) return;
+        setState((current) => isCurrent() ? failConversationNotificationRefresh(current, conversationId,
+          '通知snapshotを取得できませんでした。再試行してください。') : current);
+      }
+    });
   }, [conversationId]);
 
   useEffect(() => {
@@ -99,6 +106,8 @@ export function useConversationNotifications(conversationId: string | null) {
     const chatGPTNotificationIds = notifications.filter((item) => item.source === 'chatgpt').map((item) => item.notificationId);
     const codexEventIds = notifications.filter((item) => item.source === 'codex').map((item) => item.notificationId);
     if (chatGPTNotificationIds.length === 0 && codexEventIds.length === 0) return true;
+    refreshCoordinator.current!.invalidate(conversationId);
+    requestId.current += 1;
     operationBusyRef.current = true;
     setOperationBusy(true);
     let complete = true;
