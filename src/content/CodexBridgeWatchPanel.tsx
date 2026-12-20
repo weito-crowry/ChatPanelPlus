@@ -20,7 +20,7 @@ import { codexBridgeWatchThreadLabel } from './codexbridge-thread-presentation.t
 import { CodexBridgeWatchPanelBody, type CodexBridgeWatchPanelBodyModel } from './CodexBridgeWatchPanelBody.tsx';
 import { CodexBridgeWatchStartFeedback, codexBridgeWatchStartFailureLabel, currentCodexBridgeWatchStartIdentity } from './codexbridge-watch-start-feedback.ts';
 import { stopOwnedCodexBridgeWatch } from './codexbridge-watch-actions.ts';
-import { WatchListRequestCoordinator, type WatchListRequestKind } from './codexbridge-watch-list-coordinator.ts';
+import { runManualWatchListFollowup, WatchListRequestCoordinator, type WatchListRequestKind } from './codexbridge-watch-list-coordinator.ts';
 import {
   isRecord,
   parseCodexBridgeFinalAnswer,
@@ -171,11 +171,19 @@ export function CodexBridgeWatchPanel({
     setCurrentConnectionId(null); setListFailure(reason); setListFailureConversationId(ownerConversationId);
   }
 
-  async function refreshList(kind: WatchListRequestKind = 'storage', clearStartError = false,
-    reportRefresh = true): Promise<boolean | null> {
+  async function refreshList(kind: WatchListRequestKind = 'storage', clearStartError = false, reportRefresh = true,
+    isCurrent: () => boolean = () => true): Promise<boolean | null> {
     const requestConversationId = conversationIdRef.current;
     if (!requestConversationId) { setListLoading(false); return null; }
     if (clearStartError) setWatchStartError('');
+    if (kind === 'manual' && !reportRefresh) return runManualWatchListFollowup(listRequests.current,
+      requestConversationId, routeGenerationRef.current, () => runListRequest(requestConversationId, kind, reportRefresh),
+      () => { publishRetrySnapshot(); if (listRequests.current.takePendingStorageRefresh()) void refreshList('storage'); }, isCurrent);
+    return runListRequest(requestConversationId, kind, reportRefresh);
+  }
+
+  async function runListRequest(requestConversationId: string, kind: WatchListRequestKind,
+    reportRefresh: boolean): Promise<boolean | null> {
     const coordinator = listRequests.current;
     const token = coordinator.begin(requestConversationId, kind, routeGenerationRef.current);
     publishRetrySnapshot();
@@ -227,10 +235,10 @@ export function CodexBridgeWatchPanel({
   }
 
   useEffect(() => refreshCoordinator.register('watch-list', async (context): Promise<PanelRefreshReadResult> => {
-    if (!context.isCurrent() || context.routeIdentity !== conversationIdRef.current) return { skipped: true };
-    const succeeded = await refreshList(context.mode === 'manual' ? 'manual' : 'retry', false, false);
+    if (!context.isCurrent() || !context.routeIdentity || context.routeIdentity !== conversationIdRef.current) return { skipped: true };
+    const succeeded = await refreshList(context.mode === 'manual' ? 'manual' : 'retry', false, false, context.isCurrent);
     if (!context.isCurrent()) return { skipped: true };
-    if (succeeded === null) return { skipped: true };
+    if (succeeded === null) return panelReadFailure('runtime-unavailable');
     if (succeeded) return { ok: true };
     const retryState = listRequests.current.getRetrySnapshot();
     const reason = retryState.failureReason ?? 'runtime-unavailable';

@@ -5,7 +5,7 @@ import test from 'node:test';
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
 test('manual panel refresh uses read-only readers and leaves completion observers intact', async () => {
-  const [view, controller, list, watch, autoWatch, state, mute] = await Promise.all([
+  const [view, controller, list, watch, autoWatch, state, mute, listCoordinator] = await Promise.all([
     read('../src/content/PanelView.tsx'),
     read('../src/content/usePanelController.ts'),
     read('../src/content/CodexBridgeList.tsx'),
@@ -13,6 +13,7 @@ test('manual panel refresh uses read-only readers and leaves completion observer
     read('../src/content/CodexBridgeAutoWatchControl.tsx'),
     read('../src/content/useConversationPanelState.ts'),
     read('../src/content/useConversationAudioMute.ts'),
+    read('../src/content/codexbridge-watch-list-coordinator.ts'),
   ]);
   assert.match(view, /aria-label="表示情報を更新"[\s\S]*?onClick=\{onRefreshPanel\}/);
   assert.match(controller, /onRefreshPanel: \(\) => \{ void refreshCoordinator\.refresh\(\); \}/);
@@ -39,4 +40,10 @@ test('manual panel refresh uses read-only readers and leaves completion observer
     /subscribe\(|update\(/);
   assert.match(mute, /await pendingOperation\.current/);
   assert.match(mute, /client\.current!\.load\(conversationId\)/);
+  assert.match(watch, /runManualWatchListFollowup\(listRequests\.current,[\s\S]*?\(\) => runListRequest\(requestConversationId, kind, reportRefresh\)/);
+  assert.match(watch, /false, context\.isCurrent\)/);
+  assert.match(listCoordinator, /runManualFollowup<T>\(routeId: string, routeGeneration: number, run: \(\) => Promise<T \| null>,[\s\S]*?isCurrent: \(\) => boolean/);
+  assert.match(list, /manualReadSuppression\.expect\(suppressionToken/);
+  assert.match(list, /manualReadSuppression\.consume\(\{ conversationId, targetId, listMode \}\)/);
+  assert.match(list, /manualReadSuppression\.finish\(suppressionToken\)/);
 });

@@ -149,7 +149,7 @@ test('選択変更・A更新・明示再試行で旧エラーを整理し、disa
   ]);
   assert.match(source, /watchStartFeedback\.current\.invalidate\(\);\s*setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[selected\?\.targetId, selected\?\.threadId\]\)/);
   assert.match(source, /setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[watchFeedbackResetToken\]\)/);
-  assert.match(source, /refreshList\(kind: WatchListRequestKind = 'storage', clearStartError = false,[\s\S]*?reportRefresh = true\)/);
+  assert.match(source, /refreshList\(kind: WatchListRequestKind = 'storage', clearStartError = false,[\s\S]*?reportRefresh = true,[\s\S]*?isCurrent: \(\) => boolean/);
   assert.match(source, /if \(clearStartError\) setWatchStartError\(''\)/);
   assert.match(source, /refreshList\('manual', true\)/);
   assert.match(source, /recordFailure\(ticket, currentWatchStartIdentity\(\)\)/);

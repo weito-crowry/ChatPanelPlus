@@ -26,6 +26,40 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function virtualClock() {
+  let now = 0;
+  let nextId = 0;
+  const tasks = new Map<number, { at: number; callback: () => void }>();
+  return {
+    now: () => now,
+    pendingTimers: () => tasks.size,
+    scheduler: {
+      setTimeout(callback: () => void, delayMs: number) {
+        const id = ++nextId;
+        tasks.set(id, { at: now + delayMs, callback });
+        return id;
+      },
+      clearTimeout(id: unknown) { tasks.delete(id as number); },
+    },
+    async advance(ms: number) {
+      const deadline = now + ms;
+      while (true) {
+        const due = [...tasks.entries()].filter(([, task]) => task.at <= deadline)
+          .sort((left, right) => left[1].at - right[1].at)[0];
+        if (!due) break;
+        tasks.delete(due[0]);
+        now = due[1].at;
+        due[1].callback();
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+      now = deadline;
+      await Promise.resolve();
+      await Promise.resolve();
+    },
+  };
+}
+
 test('初回LIST中のforeground/storage更新は初回要求を追い越さない', () => {
   const coordinator = new WatchListRequestCoordinator();
   coordinator.setRoute('conversation-A');
@@ -188,6 +222,100 @@ test('同一会話でもrouteGenerationが変われば旧応答とretry状態を
   assert.equal(coordinator.isCurrent(delayedRetry), false);
   assert.equal(coordinator.getRetrySnapshot().status, 'idle');
   assert.equal(coordinator.getRetrySnapshot().retryAttempt, 0);
+});
+
+test('手動パネル更新はin-flight LISTの25秒timeout後に一件だけ追従し、同時要求を集約する', async () => {
+  const clock = virtualClock();
+  const coordinator = new WatchListRequestCoordinator(clock.now);
+  const initial = coordinator.begin('conversation-A', 'initial', 7);
+  assert.ok(initial);
+  const stalled = deferred<unknown>();
+  const firstList = sendWatchListRequestWithTimeout(() => stalled.promise, 25_000, clock.scheduler);
+  await Promise.resolve();
+
+  let followupCount = 0;
+  const run = () => coordinator.runManualFollowup('conversation-A', 7, async () => {
+    followupCount += 1;
+    return coordinator.begin('conversation-A', 'manual', 7);
+  });
+  const manual = run();
+  const coalesced = run();
+  assert.equal(manual, coalesced);
+  assert.equal(followupCount, 0);
+  assert.equal(coordinator.begin('conversation-A', 'storage', 7), null);
+
+  await clock.advance(24_999);
+  assert.equal(followupCount, 0);
+  await clock.advance(1);
+  assert.deepEqual(await firstList, { kind: 'timeout' });
+  assert.equal(coordinator.finish(initial, false, 'timeout'), true);
+  const followup = await manual;
+  assert.ok(followup);
+  assert.equal(followup.kind, 'manual');
+  assert.equal(followupCount, 1);
+  assert.equal(coordinator.getRetrySnapshot().nextRetryAt, null);
+  assert.equal(coordinator.finish(followup, true), true);
+  assert.equal(coordinator.takePendingStorageRefresh(), false);
+});
+
+test('先行LISTのdeferred応答完了後も手動followupを一度だけ実行する', async () => {
+  const clock = virtualClock();
+  const coordinator = new WatchListRequestCoordinator(clock.now);
+  const initial = coordinator.begin('conversation-A', 'foreground', 3);
+  assert.ok(initial);
+  const response = deferred<string>();
+  const firstList = sendWatchListRequestWithTimeout(() => response.promise, 25_000, clock.scheduler);
+  await Promise.resolve();
+  let followupCount = 0;
+  const followup = coordinator.runManualFollowup('conversation-A', 3, async () => {
+    followupCount += 1;
+    return coordinator.begin('conversation-A', 'manual', 3);
+  });
+  assert.equal(followupCount, 0);
+
+  response.resolve('saved snapshot');
+  assert.deepEqual(await firstList, { kind: 'response', response: 'saved snapshot' });
+  assert.equal(coordinator.finish(initial, true), true);
+  const token = await followup;
+  assert.ok(token);
+  assert.equal(token.kind, 'manual');
+  assert.equal(followupCount, 1);
+  assert.equal(coordinator.finish(token, true), true);
+  assert.equal(clock.pendingTimers(), 0);
+});
+
+test('更新context失効中は先行LISTが完了してもmanual followupを送らない', async () => {
+  const coordinator = new WatchListRequestCoordinator();
+  const initial = coordinator.begin('conversation-A', 'initial', 3);
+  assert.ok(initial);
+  let current = true;
+  let followupCount = 0;
+  const followup = coordinator.runManualFollowup('conversation-A', 3, async () => {
+    followupCount += 1;
+    return coordinator.begin('conversation-A', 'manual', 3);
+  }, () => current);
+  await Promise.resolve();
+  current = false;
+  assert.equal(coordinator.finish(initial, true), true);
+  assert.equal(await followup, null);
+  assert.equal(followupCount, 0);
+});
+
+test('route切替とunmount相当のroute破棄はqueued manual followupをcancelする', async () => {
+  for (const [routeId, routeGeneration] of [['conversation-B', 8], [null, 8]] as const) {
+    const coordinator = new WatchListRequestCoordinator();
+    const active = coordinator.begin('conversation-A', 'initial', 7);
+    assert.ok(active);
+    let followupCount = 0;
+    const manual = coordinator.runManualFollowup('conversation-A', 7, async () => {
+      followupCount += 1;
+      return coordinator.begin('conversation-A', 'manual', 7);
+    });
+    await Promise.resolve();
+    coordinator.setRoute(routeId, routeGeneration);
+    assert.equal(await manual, null);
+    assert.equal(followupCount, 0);
+  }
 });
 
 test('timeoutはUI要求を解放し、遅い応答や拒否を未処理Promiseにしない', async () => {

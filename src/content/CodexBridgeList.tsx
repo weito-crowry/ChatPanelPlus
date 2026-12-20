@@ -26,6 +26,7 @@ import type { CodexBridgeWatchAdditionBatch } from './codexbridge-watch-addition
 import { isCodexBridgeWatchRefreshContextCurrent, type CodexBridgeWatchRefreshContext } from './codexbridge-watch-refresh-context.ts';
 import type { PanelRefreshCoordinator, PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
 import { panelReadFailure, panelReadFailureFromException } from './panel-refresh-outcome.ts';
+import { ManualReadSuppression } from './codexbridge-manual-read-suppression.ts';
 
 type ConnectionState = CodexBridgeConnectionState;
 
@@ -81,7 +82,7 @@ export function CodexBridgeList({
   const runningSummaryRef = useRef<RunningThreadSummary>({ targetId: null, threads: null, status: 'loading' });
   const runningObservedAt = useRef<string | null>(null);
   const terminalRefresh = useRef(new CodexBridgeTerminalRefreshCoordinator());
-  const skipAutomaticRead = useRef(false);
+  const [manualReadSuppression] = useState(() => new ManualReadSuppression());
   const requestTracker = useRef<CodexBridgeRequestTracker | null>(null);
   const routeIdentity = useRef({ conversationId, generation: 0 });
   const watchSnapshot = useRef<Readonly<{ ownerConversationId: string; connectionId: string | null;
@@ -148,14 +149,13 @@ export function CodexBridgeList({
 
   async function refreshTargets(manual = false, isCurrent: () => boolean = () => true): Promise<PanelRefreshReadResult> {
     const generation = ++targetListGeneration.current;
-    if (manual) skipAutomaticRead.current = true;
+    const suppressionToken = manual ? manualReadSuppression.begin() : null;
     terminalRefresh.current.clearPending(); updateConnection('loading');
     setConnectionMessage('対象マシンを確認しています。');
     try {
       const response: unknown = await chrome.runtime.sendMessage({ type: CODEX_BRIDGE_MCP_GET_TARGETS });
       if (generation !== targetListGeneration.current || !isCurrent()) return { skipped: true };
       if (!isReadResponse<readonly CodexBridgeTarget[]>(response) || !response.ok || !Array.isArray(response.data)) {
-        skipAutomaticRead.current = false;
         updateConnection('error');
         setConnectionMessage(isReadResponse(response) && !response.ok
           ? codexBridgeReadErrorLabel(response.reason)
@@ -170,6 +170,8 @@ export function CodexBridgeList({
       const nextTargetId = availableTargets.some((target) => target.id === activeTargetId)
         ? activeTargetId
         : availableTargets[0]?.id ?? '';
+      if (suppressionToken !== null) manualReadSuppression.expect(suppressionToken,
+        { conversationId, targetId: nextTargetId, listMode: terminalContext.current.mode });
       setTargets(availableTargets);
       updateConnection('connected');
       setConnectionMessage('Bridgeへ接続しています。');
@@ -200,7 +202,6 @@ export function CodexBridgeList({
       }
       return { ok: true };
     } catch (error) {
-      skipAutomaticRead.current = false;
       if (generation === targetListGeneration.current) {
         updateConnection('error');
         setConnectionMessage('Bridgeへ接続できません。');
@@ -210,7 +211,7 @@ export function CodexBridgeList({
       return 'skipped' in failure || failure.ok
         ? panelReadFailure('runtime-unavailable')
         : failure;
-    }
+    } finally { if (suppressionToken !== null) manualReadSuppression.finish(suppressionToken); }
   }
 
   useEffect(() => refreshCoordinator.register('bridge', async (context) => {
@@ -393,7 +394,7 @@ export function CodexBridgeList({
 
   useEffect(() => {
     if (connection !== 'connected' || !targetId) return;
-    if (skipAutomaticRead.current) { skipAutomaticRead.current = false; return; }
+    if (manualReadSuppression.consume({ conversationId, targetId, listMode })) return;
     void loadThreads(false);
     if (listMode === 'normal') void loadRunningSummary(targetId);
   }, [connection, targetId, listMode, conversationId]);
