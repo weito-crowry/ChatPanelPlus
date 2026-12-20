@@ -20,6 +20,9 @@ export type CodexBridgeListProps = Readonly<{
   onSummaryChange?: (summary: CodexBridgeWatchSummary | null) => void;
   notificationSnapshot?: UnifiedConversationNotificationSnapshot | null;
   notificationStatus?: 'loading' | 'ready' | 'error';
+  notificationOperationBusy?: boolean;
+  notificationError?: string | null;
+  onAcknowledgeNotifications?: (snapshot: UnifiedConversationNotificationSnapshot) => Promise<boolean>;
   onClearNotifications?: (snapshot: UnifiedConversationNotificationSnapshot) => Promise<boolean>;
   onRunningSummaryChange?: (summary: RunningThreadSummary) => void;
 }>;

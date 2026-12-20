@@ -12,7 +12,7 @@ const feedbackPath = fileURLToPath(new URL('../src/content/codexbridge-watch-sta
 const autoWatchControlPath = fileURLToPath(new URL('../src/content/CodexBridgeAutoWatchControl.tsx', import.meta.url));
 const autoWatchDiagnosticsPath = fileURLToPath(new URL('../src/content/codexbridge-auto-watch-diagnostics.ts', import.meta.url));
 const panelBodyPath = fileURLToPath(new URL('../src/content/CodexBridgeWatchPanelBody.tsx', import.meta.url));
-const acknowledgerPath = fileURLToPath(new URL('../src/content/useCodexBridgeEventAcknowledger.ts', import.meta.url));
+const notificationHookPath = fileURLToPath(new URL('../src/content/useConversationNotifications.ts', import.meta.url));
 const listStatusPath = fileURLToPath(new URL('../src/content/codexbridge-watch-list-status.tsx', import.meta.url));
 const answerActionsPath = fileURLToPath(new URL('../src/content/codexbridge-watch-answer-actions.ts', import.meta.url));
 
@@ -70,8 +70,8 @@ test('conversation owner is required for watch data, final-answer actions, and A
   const source = await readFile(sourcePath, 'utf8');
   assert.match(source, /conversationIdFromPath\(window\.location\.pathname\) !== requestConversationId/);
   assert.match(source, /conversationIdFromPath\(window\.location\.pathname\) !== event\.ownerConversationId/);
-  const acknowledger = await readFile(acknowledgerPath, 'utf8');
-  assert.match(acknowledger, /type: CODEX_BRIDGE_WATCH_ACK_EVENTS,[\s\S]*?conversationId,[\s\S]*?eventIds/);
+  assert.match(source, /notificationSnapshot\?\.conversationId === ownerConversationId/);
+  assert.match(source, /onAcknowledgeNotifications/);
   assert.match(source, /filterOwnedWatchData\(data, ownerConversationId\)/);
   assert.match(source, /useCodexBridgeWatchSummary\(/);
   assert.doesNotMatch(source, /acceptStoredItems|setEvents\(.*newValue/);
@@ -85,24 +85,29 @@ test('通知クリアは確認後、現在会話の共通snapshotだけを削除
   assert.match(source, /notificationSnapshot\?\.conversationId === ownerConversationId/);
   assert.match(source, /window\.confirm\(`現在の会話に属する通知/);
   assert.match(source, /onClearNotifications\(snapshot\)/);
-  assert.match(card, /notificationStatus !== 'ready' \|\| busyKey !== '' \|\| notifications\.length === 0/);
+  assert.match(card, /notificationStatus !== 'ready' \|\| notificationOperationBusy \|\| busyKey !== ''/);
+  assert.match(card, /!notifications\.some\(\(notification\) => !notification\.acknowledgedAt\)/);
   assert.match(source, /clearInFlight\.current/);
   assert.match(source, /setEventOperationMessage\(`現在の会話の通知/);
-  const acknowledger = await readFile(acknowledgerPath, 'utf8');
-  assert.match(acknowledger, /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
 });
 
-test('ACK snapshots visible IDs and uses bounded serial batches with a partial-failure result', async () => {
-  const [source, acknowledger, controller] = await Promise.all([
-    readFile(sourcePath, 'utf8'), readFile(acknowledgerPath, 'utf8'),
-    readFile(fileURLToPath(new URL('../src/content/codexbridge-event-ack.ts', import.meta.url)), 'utf8'),
+test('C欄ACKはクリック時の共通snapshotを渡し、bounded batchで別会話・新着を除外する', async () => {
+  const [source, card, hook, body] = await Promise.all([
+    readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8'), readFile(notificationHookPath, 'utf8'),
+    readFile(panelBodyPath, 'utf8'),
   ]);
-  assert.match(source, /useCodexBridgeEventAcknowledger\(/);
-  assert.match(acknowledger, /controller\.current\.acknowledge\(/);
-  assert.match(acknowledger, /codexBridgeEventAckNotificationError\(result, refreshed\)/);
-  assert.match(controller, /acknowledgeCodexBridgeEventIds\(snapshot/);
-  assert.match(controller, /confirmedCount/);
-  assert.match(controller, /未確認分は再試行できます/);
+  assert.match(source, /notificationSnapshot\?\.conversationId === ownerConversationId/);
+  assert.match(source, /conversationIdFromPath\(window\.location\.pathname\) !== ownerConversationId/);
+  assert.match(body, /onAcknowledge=\{actions\.acknowledge\}/);
+  assert.match(card, /onAcknowledge\(notificationSnapshot\)/);
+  const acknowledgeButtonStart = card.indexOf('onClick={() => { if (notificationSnapshot && onAcknowledge)');
+  const acknowledgeButton = card.slice(acknowledgeButtonStart, card.indexOf('</button>', acknowledgeButtonStart));
+  assert.doesNotMatch(acknowledgeButton, /listAvailable/);
+  assert.match(hook, /acknowledgeSnapshot: useCallback\(\(snapshot\?: UnifiedConversationNotificationSnapshot\) => applySnapshotOperation\('ack', snapshot\)/);
+  assert.match(hook, /snapshot\.notifications\.filter\(\(item\) => !item\.acknowledgedAt\)/);
+  assert.match(hook, /chatGPTNotificationIds\.slice\(batch \* 128/);
+  assert.match(hook, /codexEventIds\.slice\(batch \* 128/);
+  assert.match(hook, /await refresh\(\);\s*if \(!complete/);
 });
 
 test('watch and event selection are conversation-owned persisted props and only owner items can select', async () => {

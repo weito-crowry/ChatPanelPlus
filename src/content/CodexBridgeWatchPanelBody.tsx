@@ -47,6 +47,8 @@ export type CodexBridgeWatchPanelBodyModel = Readonly<{
   displayedAnswer: CodexBridgeFinalAnswerResult | null;
   notificationSnapshot: UnifiedConversationNotificationSnapshot | null;
   notificationStatus: 'loading' | 'ready' | 'error';
+  notificationOperationBusy: boolean;
+  notificationError: string | null;
 }>;
 
 type Props = Readonly<{
@@ -56,7 +58,7 @@ type Props = Readonly<{
     stop: (item: CodexBridgeWatchSnapshot) => void;
     retry: () => void;
     selectWatch: (item: CodexBridgeWatchSnapshot) => void;
-    acknowledge: () => void;
+    acknowledge?: (snapshot: UnifiedConversationNotificationSnapshot) => Promise<boolean>;
     clear: () => void;
     selectEvent: (eventId: string) => void;
     fetchAnswer: () => void;
@@ -110,6 +112,8 @@ export function CodexBridgeWatchPanelBody({ model, actions }: Props) {
       <CodexBridgeNotificationCard conversationId={model.conversationId} events={notificationEvents}
         notifications={model.notificationSnapshot?.notifications ?? []}
         notificationStatus={model.notificationStatus}
+        notificationSnapshot={model.notificationSnapshot} notificationOperationBusy={model.notificationOperationBusy}
+        notificationError={model.notificationError}
         selectedEvent={model.selectedEvent} selectedEventId={model.bridgeEventSelection}
         currentConnectionId={model.currentConnectionId} listAvailable={model.listAvailable}
         busyKey={model.busyKey}

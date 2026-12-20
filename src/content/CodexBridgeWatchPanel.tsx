@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   CODEX_BRIDGE_THREAD_MONITOR_FOREGROUND_MS,
   CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER,
@@ -34,7 +34,6 @@ import type { CodexBridgeTerminalEventSignal } from './codexbridge-terminal-refr
 import { collectCodexBridgeWatchAdditionBatch, CodexBridgeWatchAdditionObserver, type CodexBridgeWatchAdditionBatch, type CodexBridgeWatchAdditionSignal } from './codexbridge-watch-addition-observer.ts';
 import { subscribeCodexBridgeWatchStorageChanges } from './codexbridge-watch-storage-listener.ts';
 import { useCodexBridgeWatchSummary } from './useCodexBridgeWatchSummary.ts';
-import { useCodexBridgeEventAcknowledger } from './useCodexBridgeEventAcknowledger.ts';
 import type { CodexBridgeWatchSummary } from './codexbridge-watch-summary.ts';
 import type { PanelRefreshCoordinator, PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
 import { panelReadFailure } from './panel-refresh-outcome.ts';
@@ -57,6 +56,9 @@ type Props = Readonly<{
   onSummaryChange?: (summary: CodexBridgeWatchSummary | null) => void;
   notificationSnapshot?: UnifiedConversationNotificationSnapshot | null;
   notificationStatus?: 'loading' | 'ready' | 'error';
+  notificationOperationBusy?: boolean;
+  notificationError?: string | null;
+  onAcknowledgeNotifications?: (snapshot: UnifiedConversationNotificationSnapshot) => Promise<boolean>;
   onClearNotifications?: (snapshot: UnifiedConversationNotificationSnapshot) => Promise<boolean>;
   onTerminalEvents?: (events: readonly CodexBridgeTerminalEventSignal[]) => void;
   onWatchAdditions?: (batch: CodexBridgeWatchAdditionBatch) => void;
@@ -65,7 +67,8 @@ type Props = Readonly<{
 export function CodexBridgeWatchPanel({
   selected, target, watchFeedbackResetToken = 0, foregroundEnabled, conversationId, routeGeneration, bridgeWatchSelection, bridgeEventSelection,
   threadCandidates = [], onSelectBridgeWatch, onSelectBridgeEvent, onSummaryChange, onTerminalEvents, onWatchAdditions,
-  notificationSnapshot = null, notificationStatus = 'loading', onClearNotifications, refreshCoordinator,
+  notificationSnapshot = null, notificationStatus = 'loading', notificationOperationBusy = false,
+  notificationError = null, onAcknowledgeNotifications, onClearNotifications, refreshCoordinator,
 }: Props) {
   const [items, setItems] = useState<readonly CodexBridgeWatchSnapshot[]>([]);
   const [events, setEvents] = useState<readonly CodexBridgeTerminalEvent[]>([]);
@@ -84,7 +87,6 @@ export function CodexBridgeWatchPanel({
   const [answerBusy, setAnswerBusy] = useState(false);
   const [answerMessage, setAnswerMessage] = useState('');
   const [eventOperationMessage, setEventOperationMessage] = useState('');
-  const [notificationError, setNotificationError] = useState<string | null>(null);
   const listRequests = useRef(new WatchListRequestCoordinator());
   const terminalEventObserver = useRef(new CodexBridgeTerminalEventObserver());
   const watchAdditionObserver = useRef(new CodexBridgeWatchAdditionObserver());
@@ -96,11 +98,6 @@ export function CodexBridgeWatchPanel({
   conversationIdRef.current = conversationId;
   const routeGenerationRef = useRef(routeGeneration);
   routeGenerationRef.current = routeGeneration;
-  const getCurrentAckOwner = useCallback(() => ({
-    conversationId: conversationIdFromPath(window.location.pathname) === conversationIdRef.current
-      ? conversationIdRef.current : null,
-    generation: routeGenerationRef.current,
-  }), []);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const terminalEventsCallbackRef = useRef(onTerminalEvents);
@@ -129,9 +126,6 @@ export function CodexBridgeWatchPanel({
   useCodexBridgeWatchSummary({ conversationId, listConversationId, listLoading, listFailure, listFailureConversationId,
     currentConnectionId, items: currentItems, events: currentEvents, operationBusy: busyKey !== '', notificationError,
     listSnapshotAt, retryStatus: retrySnapshot.status, retryRemainingSeconds }, onSummaryChange);
-  const acknowledgeVisibleEvents = useCodexBridgeEventAcknowledger({ events: currentEvents, conversationId, routeGeneration,
-    getCurrentOwner: getCurrentAckOwner, listIsCurrent, listLoading, listFailed: listFailure !== null || !listAvailable, busyKey,
-    refreshList: async () => (await refreshList('action')) ?? false, setBusyKey, setError, setNotificationError });
 
   const currentWatchStartIdentity = () => currentCodexBridgeWatchStartIdentity(selectedRef.current, conversationIdRef.current);
   const publishRetrySnapshot = () => setRetrySnapshot(listRequests.current.getRetrySnapshot());
@@ -268,7 +262,6 @@ export function CodexBridgeWatchPanel({
     setError('');
     setWatchMessage('');
     setBusyKey('');
-    setNotificationError(null);
     if (conversationId) void refreshList('initial');
   }, [conversationId, routeGeneration]);
 
@@ -478,14 +471,15 @@ export function CodexBridgeWatchPanel({
     selectedWatch: selectedWatch ?? null, busyKey, listAvailable, startDisabledReason, startReasonId, listLoading, listIsCurrent,
     listFailure, listSnapshotAt, retryStatus: retrySnapshot.status, retryRemainingSeconds, error, watchStartError, watchMessage,
     currentItems, currentEvents, threadCandidates, selectedEvent, bridgeEventSelection, currentConnectionId, answerBusy,
-    answerMessage, eventOperationMessage, displayedAnswer, notificationSnapshot, notificationStatus,
+    answerMessage, eventOperationMessage, displayedAnswer, notificationSnapshot, notificationStatus, notificationOperationBusy,
+    notificationError,
   };
   return <CodexBridgeWatchPanelBody model={viewModel} actions={{
     start: () => { void startWatch(); },
     stop: (item) => { void stopWatch(item); },
     retry: () => { void refreshList('manual', true); },
     selectWatch,
-    acknowledge: () => { void acknowledgeVisibleEvents(); },
+    acknowledge: onAcknowledgeNotifications,
     clear: () => { void clearVisibleEvents(); },
     selectEvent,
     fetchAnswer: () => { void fetchSelectedAnswer(); },

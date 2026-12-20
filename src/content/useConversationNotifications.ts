@@ -139,7 +139,8 @@ export function useConversationNotifications(conversationId: string | null) {
     ...state,
     refresh,
     operationBusy,
-    acknowledgeSnapshot: useCallback(() => applySnapshotOperation('ack'), [applySnapshotOperation]),
+    acknowledgeSnapshot: useCallback((snapshot?: UnifiedConversationNotificationSnapshot) => applySnapshotOperation('ack', snapshot),
+      [applySnapshotOperation]),
     clearHistory: useCallback((snapshot?: UnifiedConversationNotificationSnapshot) => applySnapshotOperation('clear', snapshot),
       [applySnapshotOperation]),
   };

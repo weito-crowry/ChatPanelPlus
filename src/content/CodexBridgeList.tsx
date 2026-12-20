@@ -37,6 +37,9 @@ export function CodexBridgeList({
   onSummaryChange,
   notificationSnapshot = null,
   notificationStatus = 'loading',
+  notificationOperationBusy = false,
+  notificationError = null,
+  onAcknowledgeNotifications,
   onClearNotifications,
   onRunningSummaryChange,
   onSelectBridgeWatch = () => {},
@@ -480,6 +483,9 @@ export function CodexBridgeList({
         onSummaryChange={onSummaryChange}
         notificationSnapshot={notificationSnapshot}
         notificationStatus={notificationStatus}
+        notificationOperationBusy={notificationOperationBusy}
+        notificationError={notificationError}
+        onAcknowledgeNotifications={onAcknowledgeNotifications}
         onClearNotifications={onClearNotifications}
         onTerminalEvents={handleTerminalEvents}
         onWatchAdditions={handleWatchAdditions}

@@ -74,7 +74,7 @@ test('Bridge詳細の順序はthread一覧、監視登録、終了通知を保�
   assert.match(watchBody, /選択threadの監視を開始/);
   assert.match(watchBody, /選択threadの監視を解除/);
   assert.match(notifications, /監視終了イベント一覧/);
-  assert.match(notifications, /未確認の終了通知を確認/);
+  assert.match(notifications, /未確認通知を確認/);
   assert.match(watch, /event\.ownerConversationId !== currentConversationId/);
   assert.match(watch, /conversationIdFromPath\(window\.location\.pathname\) !== conversationId/);
 });

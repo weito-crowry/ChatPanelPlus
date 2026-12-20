@@ -209,6 +209,9 @@ export function PanelView({
             refreshCoordinator={refreshCoordinator}
             notificationSnapshot={currentNotificationSnapshot}
             notificationStatus={notificationStatus}
+            notificationOperationBusy={notifications.operationBusy}
+            notificationError={notifications.error}
+            onAcknowledgeNotifications={notifications.acknowledgeSnapshot}
             onClearNotifications={notifications.clearHistory}
             currentProjectId={projectIdFromPathname(window.location.pathname)}
             bridgeWatchSelection={bridgeWatchSelection} bridgeEventSelection={bridgeEventSelection}

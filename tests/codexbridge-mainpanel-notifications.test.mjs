@@ -6,20 +6,23 @@ import test from 'node:test';
 const read = (path) => readFile(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
 test('3 counters share summary snapshots in normal and compact bars; hover adds no Bridge request', async () => {
-  const [bar, counter, controller, panel, list, watch, acknowledger] = await Promise.all([
+  const [bar, counter, controller, panel, list, watch, notificationHook] = await Promise.all([
     read('../src/content/BridgeSummaryBar.tsx'), read('../src/content/BridgeSummaryCounter.tsx'),
     read('../src/content/bridge-summary-popover-controller.ts'),
     read('../src/content/PanelView.tsx'), read('../src/content/CodexBridgeList.tsx'),
-    read('../src/content/CodexBridgeWatchPanel.tsx'), read('../src/content/useCodexBridgeEventAcknowledger.ts'),
+    read('../src/content/CodexBridgeWatchPanel.tsx'), read('../src/content/useConversationNotifications.ts'),
   ]);
   assert.equal([...bar.matchAll(/<BridgeSummaryCounter\b/g)].length, 3);
   assert.match(panel, /<BridgeSummaryBar compact[\s\S]*?watchSummary=\{currentBridgeSummary\}/);
   assert.match(panel, /<BridgeSummaryBar conversationId=\{routeConversationId\}[\s\S]*?watchSummary=\{currentBridgeSummary\}/);
   assert.match(panel, /notificationSnapshot=\{currentNotificationSnapshot\}/);
   assert.match(panel, /onAcknowledgeNotifications=\{\(\) => \{ void notifications\.acknowledgeSnapshot\(\); \}\}/);
+  assert.match(panel, /onAcknowledgeNotifications=\{notifications\.acknowledgeSnapshot\}/);
   assert.match(list, /notificationSnapshot=\{notificationSnapshot\}/);
+  assert.match(list, /onAcknowledgeNotifications=\{onAcknowledgeNotifications\}/);
   assert.match(watch, /onClearNotifications/);
-  assert.match(acknowledger, /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
+  assert.match(watch, /onAcknowledgeNotifications/);
+  assert.match(notificationHook, /CONVERSATION_NOTIFICATIONS_ACK/);
   assert.doesNotMatch(counter, /chrome\.runtime\.sendMessage|CODEX_BRIDGE_MCP_GET_THREADS|CODEX_BRIDGE_WATCH_LIST/);
   assert.match(controller, /HOVER_OPEN_DELAY_MS\s*=\s*200/);
   assert.match(bar, /new BridgeSummaryPopoverController/);
@@ -39,24 +42,25 @@ test('3 counters share summary snapshots in normal and compact bars; hover adds 
 });
 
 test('通知counterは0・loading・operation中に無効、detailとcounterはowner-scoped snapshot由来', async () => {
-  const [bar, watch, summary, presentation, card, acknowledger] = await Promise.all([
+  const [bar, watch, summary, presentation, card] = await Promise.all([
     read('../src/content/BridgeSummaryBar.tsx'), read('../src/content/CodexBridgeWatchPanel.tsx'),
     read('../src/content/codexbridge-watch-summary.ts'), read('../src/content/codexbridge-watch-presentation.ts'),
     read('../src/content/CodexBridgeNotificationCard.tsx'),
-    read('../src/content/useCodexBridgeEventAcknowledger.ts'),
   ]);
   assert.match(bar, /notificationStatus === 'ready' && currentNotifications/);
   assert.match(bar, /currentNotifications\.unreadCount === 0/);
   assert.match(bar, /notificationOperationBusy/);
   assert.match(bar, /notificationStatus === 'error'/);
-  assert.match(watch, /acknowledgeVisibleEvents/);
-  assert.match(acknowledger, /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
+  assert.match(watch, /onAcknowledgeNotifications/);
+  assert.match(watch, /notificationOperationBusy/);
   assert.match(watch, /onClearNotifications/);
   assert.match(watch, /notificationSnapshot\?\.conversationId === ownerConversationId/);
   assert.match(watch, /CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER/);
   assert.match(presentation, /groupUnacknowledgedCodexBridgeEvents/);
   assert.match(summary, /input\.listConversationId !== conversationId/);
   assert.match(card, /onAcknowledge/);
+  assert.match(card, /onAcknowledge\(notificationSnapshot\)/);
+  assert.match(card, /!notifications\.some\(\(notification\) => !notification\.acknowledgedAt\)/);
   assert.match(card, /onClear/);
 });
 

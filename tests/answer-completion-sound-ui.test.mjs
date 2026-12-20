@@ -135,10 +135,14 @@ test('音声プレイヤー・完了Tracker・タブ表示通知は統計UIの�
   const completionCheck = component.indexOf('onAnswerCompletionChecked: (eventDetected, reason, eventConversationId) => {');
   const publishedCheck = component.indexOf('publishCodexBridgeAutoWatchCompletionCheck(', completionCheck);
   const completionCallback = component.indexOf('onAnswerCompleted: (event, eventConversationId) => {');
+  const notificationRegistration = component.indexOf('registerChatGPTCompletionNotification(', completionCallback);
   const autoWatchCompletion = component.indexOf('publishCodexBridgeAutoWatchCompletion(', completionCallback);
   const soundDispatch = component.indexOf('dispatchAnswerCompletionNotifications({', completionCallback);
   assert.ok(completionCheck >= 0 && publishedCheck > completionCheck);
-  assert.ok(completionCallback >= 0 && autoWatchCompletion > completionCallback && soundDispatch > autoWatchCompletion);
+  assert.ok(completionCallback >= 0 && notificationRegistration > completionCallback
+    && autoWatchCompletion > notificationRegistration && soundDispatch > autoWatchCompletion);
+  assert.match(component, /assistantMessageId: event\.assistantMessageId/);
+  assert.doesNotMatch(component, /sendMessage\([^\n]*\)\.catch\(\(\) => \{\}\)/);
   assert.ok(component.includes('notifyTab: () => tabCompletionIndicator.current?.onAnswerCompleted()'));
   assert.ok(component.includes('soundEnabled: soundEnabled.current'));
   assert.ok(component.includes('soundVolumePercent: soundVolumePercent.current'));

@@ -19,6 +19,7 @@ import {
 } from './codexbridge-auto-watch-completion.ts';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import { CONVERSATION_NOTIFICATIONS_REGISTER } from '../shared/conversation-notifications-protocol.ts';
+import { registerChatGPTCompletionNotification } from './chatgpt-completion-notification-registration.ts';
 import { TabCompletionIndicator } from './tab-completion-indicator.ts';
 import { calculateStatisticsPopoverPlacement, type StatisticsPopoverPlacement } from './conversation-statistics-popover-position.ts';
 
@@ -146,15 +147,16 @@ export function ConversationStatistics({
       },
       onAnswerCompleted: (event, eventConversationId) => {
         if (eventConversationId && conversationIdFromPath(window.location.pathname) === eventConversationId) {
-          try {
-            void chrome.runtime.sendMessage({
+          void registerChatGPTCompletionNotification((message) => chrome.runtime.sendMessage(message), {
               type: CONVERSATION_NOTIFICATIONS_REGISTER,
               conversationId: eventConversationId,
               turnKey: event.turnKey,
               assistantMessageId: event.assistantMessageId,
               completedAt: new Date().toISOString(),
-            }).catch(() => {});
-          } catch { /* Persistence failure does not affect sound or auto-watch processing. */ }
+            }, {
+              isCurrent: () => conversationIdFromPath(window.location.pathname) === eventConversationId,
+              onFailure: (reason, attempts) => console.warn('[ChatPanelPlus] ChatGPT回答完了通知の保存に失敗しました。', { reason, attempts }),
+            });
         }
         try {
           const autoWatchResult = publishCodexBridgeAutoWatchCompletion(
