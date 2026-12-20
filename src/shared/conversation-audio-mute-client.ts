@@ -1,4 +1,5 @@
 import { isConversationId } from './conversation-route.ts';
+import { isExtensionContextInvalidatedError } from './extension-context-error.ts';
 import {
   GET_CONVERSATION_AUDIO_MUTE,
   SET_CONVERSATION_AUDIO_MUTE,
@@ -12,11 +13,11 @@ export interface ConversationAudioMuteRuntimeLike {
 
 export type ConversationAudioMuteLoadResult =
   | { readonly ok: true; readonly value: ConversationAudioMuteValue; readonly saved: boolean }
-  | { readonly ok: false; readonly reason: 'storage-error' | 'sender-unverified' | 'invalid-response' | 'runtime-unavailable' };
+  | { readonly ok: false; readonly reason: 'storage-error' | 'sender-unverified' | 'invalid-response' | 'runtime-unavailable' | 'context-invalidated' };
 
 export type ConversationAudioMuteSaveResult =
   | { readonly ok: true; readonly value: ConversationAudioMuteValue }
-  | { readonly ok: false; readonly reason: 'storage-error' | 'sender-unverified' | 'invalid-response' | 'runtime-unavailable' };
+  | { readonly ok: false; readonly reason: 'storage-error' | 'sender-unverified' | 'invalid-response' | 'runtime-unavailable' | 'context-invalidated' };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -42,7 +43,7 @@ export class ConversationAudioMuteClient {
       }
       const value = validateConversationAudioMuteValue(response.value);
       return value ? { ok: true, value, saved: response.saved } : { ok: false, reason: 'invalid-response' };
-    } catch { return { ok: false, reason: 'runtime-unavailable' }; }
+    } catch (error) { return { ok: false, reason: isExtensionContextInvalidatedError(error) ? 'context-invalidated' : 'runtime-unavailable' }; }
   }
 
   async setMuted(conversationId: string | null, muted: boolean): Promise<ConversationAudioMuteSaveResult> {
@@ -52,7 +53,7 @@ export class ConversationAudioMuteClient {
       if (!isRecord(response) || response.ok !== true) return { ok: false, reason: failureReason(response) };
       const value = validateConversationAudioMuteValue(response.value);
       return value ? { ok: true, value } : { ok: false, reason: 'invalid-response' };
-    } catch { return { ok: false, reason: 'runtime-unavailable' }; }
+    } catch (error) { return { ok: false, reason: isExtensionContextInvalidatedError(error) ? 'context-invalidated' : 'runtime-unavailable' }; }
   }
 }
 

@@ -23,7 +23,7 @@ export type CodexBridgeWatchSummaryInput = Readonly<{
   conversationId: string | null;
   listConversationId: string | null;
   listLoading: boolean;
-  listFailure: CodexBridgeWatchListFailureReason | 'runtime-unavailable' | 'timeout' | null;
+  listFailure: CodexBridgeWatchListFailureReason | 'runtime-unavailable' | null;
   listFailureConversationId: string | null;
   currentConnectionId: string | null;
   items: readonly CodexBridgeWatchSnapshot[];

@@ -18,6 +18,7 @@ type Props = Readonly<{
   onAcknowledgeEvents?: () => void;
   expanded?: boolean;
   onToggle?: () => void;
+  panelRefreshStatus?: string | null;
 }>;
 
 function threadName(threads: readonly Pick<CodexBridgeThread, 'id' | 'targetId' | 'title' | 'preview'>[] | null,
@@ -86,7 +87,7 @@ function notificationDetail(summary: CodexBridgeWatchSummary | null,
 }
 
 export function BridgeSummaryBar({ compact = false, conversationId, watchSummary, connection, runningSummary,
-  onAcknowledgeEvents, expanded = false, onToggle }: Props) {
+  onAcknowledgeEvents, expanded = false, onToggle, panelRefreshStatus = null }: Props) {
   const [openCounter, setOpenCounter] = useState<string | null>(null);
   const popoverControllerRef = useRef<BridgeSummaryPopoverController | null>(null);
   if (!popoverControllerRef.current) popoverControllerRef.current = new BridgeSummaryPopoverController(setOpenCounter);
@@ -158,6 +159,7 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
               : '会話別の監視・通知件数を確認しています。'}
       </p>}
       {compact && watchRetryStatus && <p className="phase6-bridge-note" role="status">監視一覧: {watchRetryStatus}</p>}
+      {compact && panelRefreshStatus && <p className="phase6-bridge-note" role="status">{panelRefreshStatus}</p>}
       {currentSummary?.error && <p className="phase6-bridge-ack-error" role="alert">{currentSummary.error}</p>}
     </section>
   );

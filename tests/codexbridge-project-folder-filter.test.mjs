@@ -7,11 +7,11 @@ const read = (path) => readFile(fileURLToPath(new URL(path, import.meta.url)), '
 
 test('A一覧は取得済みthreadにだけproject cwd filterを適用し、すべてが初期値', async () => {
   const [list, filter] = await Promise.all([
-    read('../src/content/CodexBridgeList.tsx'),
+    read('../src/content/CodexBridgeThreadListPanel.tsx'),
     read('../src/content/CodexBridgeProjectFolderFilter.tsx'),
   ]);
   assert.match(list, /<CodexBridgeProjectFolderFilter/);
-  assert.match(list, /threads=\{threadsLoaded \? displayedThreads : \[\]\}/);
+  assert.match(list, /threads=\{threadsLoaded \? threads : \[\]\}/);
   assert.match(list, /onSelectThread=\{/);
   assert.match(filter, /useState\(''\)/);
   assert.match(filter, /filterThreadsByFolderPatterns/);

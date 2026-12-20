@@ -4,6 +4,9 @@ import { parseCodexBridgeWatchListResponse } from '../src/content/codexbridge-wa
 
 test('watch一覧はsender拒否・storage失敗・不正応答を区別する', () => {
   assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'invalid-request' }), {
+    ok: false, reason: 'invalid-request',
+  });
+  assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'sender-unverified' }), {
     ok: false, reason: 'sender-unverified',
   });
   assert.deepEqual(parseCodexBridgeWatchListResponse({ ok: false, reason: 'storage-error' }), {

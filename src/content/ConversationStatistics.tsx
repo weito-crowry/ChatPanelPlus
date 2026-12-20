@@ -254,10 +254,11 @@ export function ConversationStatistics({
   const scanDisabled = !state.conversationId || state.loading || state.recounting
     || (state.historyScan.scanning && state.historyScan.cancelRequested);
   const speakerMuted = !answerCompletionSoundEnabled || conversationMuted;
-  const speakerStatus = `全体の回答完了音は${answerCompletionSoundEnabled ? 'ON' : 'OFF'}です。このタブ・会話のミュートは${conversationMuted ? 'ON' : 'OFF'}です。`;
+  const conversationMuteLabel = conversationMuteLoaded ? (conversationMuted ? 'ON' : 'OFF') : '未確認';
+  const speakerStatus = `全体の回答完了音は${answerCompletionSoundEnabled ? 'ON' : 'OFF'}です。このタブ・会話のミュートは${conversationMuteLabel}です。`;
   const muteAction = conversationMuted ? '解除' : '設定';
   const conversationSpeakerLabel = `${speakerStatus}${conversationId
-    ? `クリックするとこのタブ・会話のミュートを${muteAction}します。`
+    ? conversationMuteLoaded ? `クリックするとこのタブ・会話のミュートを${muteAction}します。` : 'ミュート状態を確認しています。'
     : '会話IDが不明のため変更できません。'}`;
   const conversationSpeakerTitle = `${speakerStatus}${!answerCompletionSoundEnabled
     ? '全体音声はOptionsの設定画面で変更できます。'

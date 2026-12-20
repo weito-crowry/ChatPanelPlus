@@ -6,6 +6,7 @@ export type RunningThreadSummary = Readonly<{
   threads: readonly CodexBridgeThread[] | null;
   status: RunningThreadSummaryStatus;
   observedAt?: string | null;
+  failureReason?: string;
 }>;
 export type BridgeConnectionState = 'loading' | 'connected' | 'error';
 export type RunningThreadCountView = Readonly<{ value: number | '—'; title: string }>;

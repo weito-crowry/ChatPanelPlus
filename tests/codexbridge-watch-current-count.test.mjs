@@ -53,18 +53,19 @@ test('current watch count is unknown until the owner list and identity are avail
 });
 
 test('B passes its current watch snapshot count to the auto-watch setting', async () => {
-  const [panel, control] = await Promise.all([
+  const [panel, body, control] = await Promise.all([
     read('../src/content/CodexBridgeWatchPanel.tsx'),
+    read('../src/content/CodexBridgeWatchPanelBody.tsx'),
     read('../src/content/CodexBridgeAutoWatchControl.tsx'),
   ]);
   assert.match(panel, /countCurrentOwnerTargetWatches\(\{[\s\S]*?items: currentItems,[\s\S]*?ownerConversationId: conversationId,[\s\S]*?connectionId: currentConnectionId,[\s\S]*?targetId: target\?\.id \?\? null,[\s\S]*?snapshotIsCurrent: listIsCurrent,[\s\S]*?listFailure: listFailure !== null/);
-  assert.match(panel, /conversationId=\{conversationId\} routeGeneration=\{routeGeneration\} watchingThreadCount=\{autoWatchCount\}/);
+  assert.match(body, /conversationId=\{model\.conversationId\} routeGeneration=\{model\.routeGeneration\}[\s\S]*?watchingThreadCount=\{model\.watchingThreadCount\}/);
   assert.match(control, /watchingThreadCount: number \| null/);
   assert.match(control, /watchingThreadCount === null \? '未確認'/);
   assert.doesNotMatch(control, /currentStatus\.watchingThreadCount/);
 });
 
-test('auto-watch clearly names conversation-wide ON/OFF and retries recovery or startup failures', async () => {
+test('auto-watch clearly names conversation-wide ON/OFF and registers status reads with panel recovery', async () => {
   const [control, presentation] = await Promise.all([
     read('../src/content/CodexBridgeAutoWatchControl.tsx'),
     read('../src/content/codexbridge-auto-watch-presentation.ts'),
@@ -72,7 +73,9 @@ test('auto-watch clearly names conversation-wide ON/OFF and retries recovery or 
   assert.match(control, /この会話全体の自動登録をOFF/);
   assert.match(control, /この会話全体の自動登録をON/);
   assert.match(control, /owner再確認中・自動復帰待ち/);
-  assert.match(control, /next\?\.state === 'recovering' \|\| retryableFailure/);
+  assert.match(control, /refreshCoordinator\.register\('auto-watch-status'/);
+  assert.match(control, /refreshCoordinator\.report\('auto-watch-status', lastRefreshOutcome\.current\)/);
+  assert.match(control, /parsed\.failure === 'storage-error' \|\| parsed\.state === 'recovering'/);
   assert.match(presentation, /同じ会話の別タブが自動登録を所有中です。このtabは処理しません。/);
   assert.match(presentation, /ownerの応答を確認中です。状態を再確認します。/);
 });

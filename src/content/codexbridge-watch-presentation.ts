@@ -71,9 +71,10 @@ export function watchConnectionLabel(connectionId: string): string {
 
 export function watchListFailureLabel(reason: CodexBridgeWatchListFailureReason | 'runtime-unavailable'): string {
   if (reason === 'sender-unverified') return '監視一覧: 会話ページの送信元を確認できません。SPA遷移が完了してから再試行してください。';
+  if (reason === 'context-invalidated') return '監視一覧: 拡張機能の実行環境が無効です。拡張機能とChatGPTページを再読み込みしてください。';
   if (reason === 'storage-error') return '監視一覧: 保存領域の読み取りに失敗しました。データは削除していません。再試行してください。';
   if (reason === 'timeout') return '監視一覧: 25秒以内に背景処理から応答がありませんでした。再試行してください。';
-  if (reason === 'runtime-unavailable') return '監視一覧: 拡張機能から応答がありません。拡張機能とChatGPTタブを再読み込みしてください。';
+  if (reason === 'runtime-unavailable') return '監視一覧: 背景処理から応答がありません。自動再試行を待つか手動更新してください。';
   if (reason === 'permission-required') return '監視一覧: Bridge接続権限を確認してください。自動再試行を停止しました。';
   if (reason === 'authentication-required') return '監視一覧: Bridge認証を確認してください。自動再試行を停止しました。';
   if (reason === 'forbidden') return '監視一覧: Bridge接続先に拒否されました。自動再試行を停止しました。';

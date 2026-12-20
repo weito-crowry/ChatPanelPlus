@@ -28,3 +28,8 @@ test('a runtime rejection becomes a retryable runtime-unavailable failure', asyn
   const result = await requestCodexBridgeWatchList('retry', () => Promise.reject(new Error('worker unavailable')));
   assert.deepEqual(result, { ok: false, reason: 'runtime-unavailable' });
 });
+
+test('only a clear extension context invalidation gets a reload-specific failure', async () => {
+  const result = await requestCodexBridgeWatchList('retry', () => Promise.reject(new Error('Extension context invalidated.')));
+  assert.deepEqual(result, { ok: false, reason: 'context-invalidated' });
+});

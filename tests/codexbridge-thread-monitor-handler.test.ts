@@ -150,8 +150,12 @@ const trustedSender = {
 
 test('only top-level ChatGPT senders can use the typed watch messages', async () => {
   const { handle, calls } = handlerFixture();
-  assert.equal(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, { ...trustedSender, frameId: 2 }), null);
-  assert.equal(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, { ...trustedSender, tab: { id: 4, url: 'https://example.com/' } }), null);
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, { ...trustedSender, frameId: 2 }), {
+    ok: false, reason: 'sender-unverified',
+  });
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, { ...trustedSender, tab: { id: 4, url: 'https://example.com/' } }), {
+    ok: false, reason: 'sender-unverified',
+  });
   assert.deepEqual(await handle({ type: 'ARBITRARY_FETCH', url: 'https://bridge.example' }, trustedSender), {
     ok: false, reason: 'invalid-request',
   });
@@ -254,9 +258,9 @@ test('trusted senderが別会話から登録を要求すると移管結果を返
     ok: true, data: { item: { ...item, ownerTabId: 8, ownerConversationId: 'other', ownerMuted: false, ownerMuteRevision: 0 }, created: false, transferred: true },
   });
   assert.deepEqual(requestedOwners, [{ ownerTabId: 8, ownerConversationId: 'other', ownerMuted: false, ownerMuteRevision: 0 }]);
-  assert.equal(await handle({ type: CODEX_BRIDGE_WATCH_START, targetId: item.targetId, threadId: item.threadId, conversationId: 'other' }, {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_START, targetId: item.targetId, threadId: item.threadId, conversationId: 'other' }, {
     ...senderB, tab: { id: 8, url: trustedSender.url },
-  }), null);
+  }), { ok: false, reason: 'sender-unverified' });
   assert.deepEqual(calls, ['start:target-1:thread-1']);
 });
 
@@ -356,10 +360,12 @@ test('final-answerは別会話のevent IDから本文を取得しない', async 
 
 test('sender URLの会話ID欠落・要求ID不一致は一覧・登録を拒否する', async () => {
   const { handle, calls } = handlerFixture();
-  assert.equal(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, {
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_LIST }, {
     ...trustedSender, url: 'https://chatgpt.com/', tab: { id: 4, url: 'https://chatgpt.com/' },
-  }), null);
-  assert.equal(await handle({ type: CODEX_BRIDGE_WATCH_START, targetId: 'target-1', threadId: 'thread-1', conversationId: 'other' }, trustedSender), null);
+  }), { ok: false, reason: 'sender-unverified' });
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_START, targetId: 'target-1', threadId: 'thread-1', conversationId: 'other' }, trustedSender), {
+    ok: false, reason: 'sender-unverified',
+  });
   assert.deepEqual(calls, []);
 });
 
@@ -387,7 +393,7 @@ test('自動登録のGET/SET/completionはtrusted current conversationだけに�
   };
   assert.deepEqual(await handle(completed, trustedSender), { ok: true, data: { registeredCount: 1, outcomes: [], accepted: true, jobStatus: 'complete' } });
   const mismatched = { ...trustedSender, url: 'https://chatgpt.com/c/other', tab: { id: 8, url: 'https://chatgpt.com/c/other' } };
-  assert.equal(await handle(completed, mismatched), null);
+  assert.deepEqual(await handle(completed, mismatched), { ok: false, reason: 'sender-unverified' });
   await handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }, trustedSender);
   assert.deepEqual(calls.slice(0, 7), [
     'auto:get:target-1:test:4',

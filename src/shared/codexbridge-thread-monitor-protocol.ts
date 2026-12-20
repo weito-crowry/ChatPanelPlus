@@ -286,7 +286,7 @@ export type CodexBridgeWatchListData = Readonly<{
 
 export type CodexBridgeWatchResponse<T = undefined> =
   | Readonly<{ ok: true; data: T }>
-  | Readonly<{ ok: false; reason: 'invalid-request' | 'watch-limit' | 'connection-unavailable' | 'storage-error'
+  | Readonly<{ ok: false; reason: 'sender-unverified' | 'invalid-request' | 'watch-limit' | 'connection-unavailable' | 'storage-error'
     | 'owner-unavailable' | 'owner-conflict' | 'auto-owner-conflict' | 'target-unavailable'
     | CodexBridgeAutoWatchFailure | CodexBridgeAutoWatchRegistrationReason }>;
 

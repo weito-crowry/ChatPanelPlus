@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CODEX_BRIDGE_AUTO_WATCH_GET,
-  CODEX_BRIDGE_AUTO_WATCH_REGISTRATION_REASONS,
   CODEX_BRIDGE_AUTO_WATCH_SET,
   CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY,
   CODEX_BRIDGE_AUTO_WATCH_COMPLETION_STATUS,
@@ -10,15 +9,25 @@ import {
   type CodexBridgeAutoWatchStatus,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import {
+  AUTO_FAILURES,
+  diagnosticStage,
+  diagnosticTime,
+  initialDiagnostic,
+  progressStage,
+  safeDiagnosticReason,
+  stageLabel,
+  type AutoWatchCompletionDiagnostic,
+} from './codexbridge-auto-watch-diagnostics.ts';
+import {
   formatRegistrationOutcomes,
   parseRegistrationOutcomes,
   registrationOutcomesHaveFailure,
 } from './codexbridge-auto-watch-registration-diagnostics.ts';
 import { conversationIdFromPath, isConversationId } from '../shared/conversation-route.ts';
 import { codexBridgeAutoWatchFailureLabel } from './codexbridge-auto-watch-presentation.ts';
+import type { PanelRefreshCoordinator, PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
+import { panelReadFailure, panelReadFailureFromException } from './panel-refresh-outcome.ts';
 import {
-  type CodexBridgeAutoWatchCompletionCheck,
-  type CodexBridgeAutoWatchCompletionProgress,
   createCodexBridgeAutoWatchCandidatesMessage,
   createCodexBridgeAutoWatchCompletionMessage,
   matchCurrentCompletedAssistantMessage,
@@ -26,88 +35,6 @@ import {
   subscribeCodexBridgeAutoWatchCompletionCheck,
   subscribeCodexBridgeAutoWatchCompletion,
 } from './codexbridge-auto-watch-completion.ts';
-
-const AUTO_FAILURES = new Set([
-  'ok', '401', '403', 'authentication-required', 'forbidden', 'invalid-endpoint', 'response-too-large',
-  'sender-unverified', 'timeout', 'disconnected', 'unknown', 'permission-required', 'settings-unavailable',
-  'endpoint-not-found', 'session-expired', 'http-error', 'protocol-error', 'protocol-version-unsupported',
-  'readonly-tool-unavailable', 'readonly-probe-failed', 'running-only-unsupported', 'connection-changed',
-  'connection-unavailable', 'target-unavailable', 'owner-conflict', 'auto-owner-conflict', 'ownerless-watch',
-  'watch-limit', 'owner-tab-unavailable', 'owner-recovering', 'storage-error',
-]);
-
-type AutoWatchDiagnosticStage = Readonly<{
-  status: 'not-run' | 'pending' | 'ok' | 'failed' | 'skipped';
-  count: number | null;
-  reason: string | null;
-  details: string | null;
-  nextRetryAt?: number | null;
-}>;
-type AutoWatchCompletionDiagnostic = Readonly<{
-  scope: number;
-  run: number;
-  checkedAt: number;
-  eventDetected: boolean;
-  eventReason: string | null;
-  candidates: AutoWatchDiagnosticStage;
-  match: AutoWatchDiagnosticStage;
-  registration: AutoWatchDiagnosticStage;
-}>;
-
-const DIAGNOSTIC_REASONS = new Set([
-  ...AUTO_FAILURES,
-  ...CODEX_BRIDGE_AUTO_WATCH_REGISTRATION_REASONS,
-  'invalid-route', 'candidate-response-invalid', 'no-running-candidates', 'dom-unavailable', 'turn-not-unique', 'retry-wait',
-  'answer-not-confirmed', 'answer-too-large', 'no-matching-ids', 'ambiguous-match', 'too-many-matches',
-  'no-active-cycle', 'assistant-message-unavailable', 'answer-completion-event-not-fired', 'invalid-request',
-  'no-thread-registered', 'candidate-selection-changed',
-]);
-
-function diagnosticStage(status: AutoWatchDiagnosticStage['status'], count: number | null = null,
-  reason: string | null = null, details: string | null = null, nextRetryAt?: number | null): AutoWatchDiagnosticStage {
-  return { status, count, reason, details, ...(nextRetryAt === undefined ? {} : { nextRetryAt }) };
-}
-
-function safeDiagnosticReason(reason: string | null): string | null {
-  if (reason === 'ok') return null;
-  return reason && DIAGNOSTIC_REASONS.has(reason) ? reason : reason ? 'runtime-unavailable' : null;
-}
-
-function stageLabel(stage: AutoWatchDiagnosticStage, now = Date.now()): string {
-  const label = stage.status === 'not-run' ? '未実行' : stage.status === 'pending' ? '待機中'
-    : stage.status === 'ok' ? 'OK' : stage.status === 'failed' ? '失敗' : 'スキップ';
-  const retry = stage.status === 'pending' && stage.nextRetryAt !== undefined && stage.nextRetryAt !== null
-    ? `・自動再試行まで${Math.max(0, Math.ceil((stage.nextRetryAt - now) / 1_000))}秒` : '';
-  return `${label}${stage.count === null ? '' : `・${stage.count}件`}${stage.reason ? `（${stage.reason}）` : ''}${retry}`
-    + (stage.details ? ` [${stage.details}]` : '');
-}
-
-function diagnosticTime(timestamp: number): string {
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).format(timestamp);
-}
-
-function initialDiagnostic(check: CodexBridgeAutoWatchCompletionCheck, scope: number, run: number): AutoWatchCompletionDiagnostic {
-  const notRun = diagnosticStage('not-run');
-  return {
-    scope, run, checkedAt: check.occurredAt, eventDetected: check.eventDetected,
-    eventReason: safeDiagnosticReason(check.reason),
-    candidates: check.eventDetected ? diagnosticStage('pending') : diagnosticStage('skipped', null, 'answer-completion-event-not-fired'),
-    match: check.eventDetected ? diagnosticStage('pending') : notRun,
-    registration: notRun,
-  };
-}
-
-function progressStage(progress: CodexBridgeAutoWatchCompletionProgress): AutoWatchDiagnosticStage {
-  const elapsed = progress.elapsedMs === undefined ? null : `${progress.elapsedMs}ms`;
-  const correlation = progress.correlationId ? `corr:${progress.correlationId}` : null;
-  const details = [elapsed, correlation].filter(Boolean).join(' · ') || null;
-  if (progress.status === 'ok') return diagnosticStage('ok', progress.count, null, details);
-  if (progress.status === 'pending') return diagnosticStage('pending', null, progress.reason,
-    [`試行${progress.attempt}`, details].filter(Boolean).join(' · '), progress.nextRetryAt);
-  return diagnosticStage(progress.status, null, safeDiagnosticReason(progress.reason), details);
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -123,18 +50,24 @@ function parseStatus(value: unknown): CodexBridgeAutoWatchStatus | null {
   return value as unknown as CodexBridgeAutoWatchStatus;
 }
 
-export function CodexBridgeAutoWatchControl({ targetId, targetName, conversationId, routeGeneration, watchingThreadCount }: Readonly<{
+export function CodexBridgeAutoWatchControl({ targetId, targetName, conversationId, routeGeneration, watchingThreadCount,
+  refreshCoordinator }: Readonly<{
   targetId: string | null;
   targetName: string | null;
   conversationId: string | null;
   routeGeneration: number;
   watchingThreadCount: number | null;
+  refreshCoordinator: PanelRefreshCoordinator;
 }>) {
   const [status, setStatus] = useState<CodexBridgeAutoWatchStatus | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [diagnostic, setDiagnostic] = useState<AutoWatchCompletionDiagnostic | null>(null);
   const generation = useRef(0);
+  const lastRefreshOutcome = useRef<PanelRefreshReadResult>({ skipped: true });
+  const statusReadGeneration = useRef(0);
+  const ownerMutationRevision = useRef(0);
+  const pendingOwnerMutation = useRef<Promise<void> | null>(null);
   const identity = useRef({ targetId, conversationId, routeGeneration });
   identity.current = { targetId, conversationId, routeGeneration };
   const [retryClock, setRetryClock] = useState(Date.now());
@@ -161,32 +94,67 @@ export function CodexBridgeAutoWatchControl({ targetId, targetName, conversation
   }, [currentDiagnostic?.candidates.nextRetryAt, currentDiagnostic?.registration.nextRetryAt]);
 
   async function refresh(expectedTarget = targetId, expectedConversation = conversationId,
-    token = generation.current, onRetryable?: () => void): Promise<CodexBridgeAutoWatchStatus | null> {
-    if (!expectedTarget || !expectedConversation || conversationIdFromPath(window.location.pathname) !== expectedConversation) return null;
+    token = generation.current, reportResult = true, isCurrent: () => boolean = () => true): Promise<CodexBridgeAutoWatchStatus | null> {
+    const readGeneration = ++statusReadGeneration.current;
+    const finish = (result: PanelRefreshReadResult) => {
+      lastRefreshOutcome.current = result;
+      if (reportResult) refreshCoordinator.report('auto-watch-status', result);
+    };
+    const isCurrentRead = () => readGeneration === statusReadGeneration.current && token === generation.current
+      && identity.current.targetId === expectedTarget && identity.current.conversationId === expectedConversation && isCurrent();
+    if (!expectedTarget || !expectedConversation || !isCurrent()) { finish({ skipped: true }); return null; }
+    if (conversationIdFromPath(window.location.pathname) !== expectedConversation) {
+      setStatus(null);
+      setFailure('sender-unverified');
+      finish(panelReadFailure('sender-unverified'));
+      return null;
+    }
     try {
-      const response: unknown = await chrome.runtime.sendMessage({
-        type: CODEX_BRIDGE_AUTO_WATCH_GET, targetId: expectedTarget, conversationId: expectedConversation,
-      });
-      if (token !== generation.current || identity.current.targetId !== expectedTarget || identity.current.conversationId !== expectedConversation
-        || conversationIdFromPath(window.location.pathname) !== expectedConversation) return null;
-      if (!isRecord(response) || response.ok !== true) {
-        setStatus(null);
-        const reason = isRecord(response) && typeof response.reason === 'string' ? response.reason : 'runtime-unavailable';
-        setFailure(reason);
-        if (reason === 'runtime-unavailable' || reason === 'storage-error') onRetryable?.();
-        return null;
+      while (true) {
+        if (pendingOwnerMutation.current) await pendingOwnerMutation.current;
+        if (!isCurrentRead()) { finish({ skipped: true }); return null; }
+        if (conversationIdFromPath(window.location.pathname) !== expectedConversation) {
+          setStatus(null); setFailure('sender-unverified'); finish(panelReadFailure('sender-unverified')); return null;
+        }
+        const revisionAtRead = ownerMutationRevision.current;
+        let response: unknown;
+        try {
+          response = await chrome.runtime.sendMessage({
+            type: CODEX_BRIDGE_AUTO_WATCH_GET, targetId: expectedTarget, conversationId: expectedConversation,
+          });
+        } catch (error) {
+          if (!isCurrentRead()) { finish({ skipped: true }); return null; }
+          if (revisionAtRead !== ownerMutationRevision.current) continue;
+          throw error;
+        }
+        if (!isCurrentRead()) { finish({ skipped: true }); return null; }
+        if (revisionAtRead !== ownerMutationRevision.current) continue;
+        if (conversationIdFromPath(window.location.pathname) !== expectedConversation) {
+          setStatus(null); setFailure('sender-unverified'); finish(panelReadFailure('sender-unverified')); return null;
+        }
+        if (!isRecord(response) || response.ok !== true) {
+          setStatus(null);
+          const reason = isRecord(response) && typeof response.reason === 'string' ? response.reason : 'runtime-unavailable';
+          setFailure(reason);
+          finish(panelReadFailure(reason));
+          return null;
+        }
+        const parsed = parseStatus(response.data);
+        if (!parsed || parsed.targetId !== expectedTarget) {
+          setStatus(null); setFailure('protocol-error'); finish(panelReadFailure('protocol-error')); return null;
+        }
+        setStatus(parsed); setFailure(null);
+        finish(parsed.failure === 'storage-error' || parsed.state === 'recovering'
+          ? panelReadFailure(parsed.failure ?? 'owner-recovering') : { ok: true });
+        return parsed;
       }
-      const parsed = parseStatus(response.data);
-      if (!parsed || parsed.targetId !== expectedTarget) {
-        setStatus(null); setFailure('protocol-error'); return null;
-      }
-      setStatus(parsed); setFailure(null);
-      if (parsed.failure === 'storage-error') onRetryable?.();
-      return parsed;
-    } catch {
+    } catch (error) {
+      const outcome = panelReadFailureFromException(error);
       if (token === generation.current && identity.current.targetId === expectedTarget
-        && identity.current.conversationId === expectedConversation) { setStatus(null); setFailure('runtime-unavailable'); }
-      onRetryable?.();
+        && identity.current.conversationId === expectedConversation && isCurrent()) {
+        setStatus(null); setFailure('reason' in outcome ? outcome.reason : 'runtime-unavailable');
+      }
+      finish(outcome);
       return null;
     }
   }
@@ -196,15 +164,16 @@ export function CodexBridgeAutoWatchControl({ targetId, targetName, conversation
     diagnosticRun.current += 1;
     setDiagnostic(null);
     setStatus(null); setFailure(null); setBusy(false);
-    let retryTimer: number | null = null;
     let disposed = false;
     const completionRetryControllers = new Set<AbortController>();
+    const unregisterRefresh = refreshCoordinator.register('auto-watch-status', async (context) => {
+      if (!context.isCurrent() || context.routeIdentity !== conversationId) return { skipped: true };
+      await refresh(targetId, conversationId, token, false, context.isCurrent);
+      return context.isCurrent() ? lastRefreshOutcome.current : { skipped: true };
+    });
     const refreshWithRetry = async () => {
-      let retryableFailure = false;
-      const next = await refresh(targetId, conversationId, token, () => { retryableFailure = true; });
-      if (!disposed && (next?.state === 'recovering' || retryableFailure)) {
-        retryTimer = window.setTimeout(() => { void refreshWithRetry(); }, 1_000);
-      }
+      await refresh(targetId, conversationId, token, false);
+      if (!disposed) refreshCoordinator.report('auto-watch-status', lastRefreshOutcome.current);
     };
     void refreshWithRetry();
     const unsubscribeCheck = subscribeCodexBridgeAutoWatchCompletionCheck((check) => {
@@ -375,8 +344,6 @@ export function CodexBridgeAutoWatchControl({ targetId, targetName, conversation
     });
     const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area === 'local' && changes[CODEX_BRIDGE_AUTO_WATCH_STORAGE_KEY]) {
-        if (retryTimer !== null) window.clearTimeout(retryTimer);
-        retryTimer = null;
         void refreshWithRetry();
       }
       if (area === 'local' && changes[CODEX_BRIDGE_AUTO_WATCH_COMPLETION_JOBS_STORAGE_KEY]) jobStatusReader.current();
@@ -384,7 +351,7 @@ export function CodexBridgeAutoWatchControl({ targetId, targetName, conversation
     chrome.storage.onChanged.addListener(onStorageChanged);
     return () => {
       disposed = true;
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      unregisterRefresh();
       for (const controller of completionRetryControllers) controller.abort();
       completionRetryControllers.clear();
       ++generation.current;
@@ -395,13 +362,17 @@ export function CodexBridgeAutoWatchControl({ targetId, targetName, conversation
       unsubscribeCompletion();
       chrome.storage.onChanged.removeListener(onStorageChanged);
     };
-  }, [targetId, conversationId, routeGeneration]);
+  }, [targetId, conversationId, routeGeneration, refreshCoordinator]);
 
   async function toggle() {
-    if (!targetId || !conversationId || !routeValid || busy || !statusIsCurrent) return;
+    if (!targetId || !conversationId || !routeValid || busy || pendingOwnerMutation.current || !statusIsCurrent) return;
     const expectedTarget = targetId;
     const expectedConversation = conversationId;
     const token = generation.current;
+    let resolveMutation!: () => void;
+    const mutation = new Promise<void>((resolve) => { resolveMutation = resolve; });
+    pendingOwnerMutation.current = mutation;
+    ownerMutationRevision.current += 1;
     ++diagnosticRun.current;
     setDiagnostic(null);
     setBusy(true); setFailure(null);
@@ -424,6 +395,8 @@ export function CodexBridgeAutoWatchControl({ targetId, targetName, conversation
         && identity.current.conversationId === expectedConversation) setFailure('runtime-unavailable');
     }
     finally {
+      if (pendingOwnerMutation.current === mutation) pendingOwnerMutation.current = null;
+      resolveMutation();
       if (token === generation.current && identity.current.targetId === expectedTarget
         && identity.current.conversationId === expectedConversation) setBusy(false);
     }

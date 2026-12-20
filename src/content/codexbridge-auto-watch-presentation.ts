@@ -14,6 +14,9 @@ export function codexBridgeAutoWatchFailureLabel(failure: string | null): string
   if (failure === 'owner-recovering') return 'ownerの応答を確認中です。状態を再確認します。';
   if (failure === 'connection-changed') return '接続先が変わりました。現在の接続先では登録しませんでした。';
   if (failure === 'connection-unavailable') return 'Bridge接続先を確認できません。';
+  if (failure === 'sender-unverified') return '会話URLの確認が一時的に一致していません。権限を変えずに自動再試行します。';
+  if (failure === 'runtime-unavailable') return '背景応答を確認できません。自動再試行を待っています。';
+  if (failure === 'context-invalidated') return '拡張機能の実行環境が無効です。拡張機能とChatGPTページを再読み込みしてください。';
   if (failure === 'permission-required') return 'Bridgeへの接続権限を確認できません。';
   if (failure === 'authentication-required' || failure === '401') return 'Bridge認証を確認できません。';
   return `回答完了時の登録に失敗しました。${codexBridgeReadErrorLabel(failure)}`;

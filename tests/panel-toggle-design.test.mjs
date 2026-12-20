@@ -27,7 +27,7 @@ test('最小化はヘッダー内で30px以上の操作領域と可視Chevronを
   const headerStart = source.indexOf('<header className="panel-header">');
   const headerEnd = source.indexOf('</header>', headerStart);
   const togglePosition = source.indexOf("className={'panel-minimize-toggle'");
-  const buttonRule = styles.match(/\.panel-options-toggle, \.panel-minimize-toggle\s*\{([^}]+)\}/)?.[1];
+  const buttonRule = styles.match(/\.panel-options-toggle, \.panel-minimize-toggle, \.panel-refresh-toggle\s*\{([^}]+)\}/)?.[1];
   const iconRule = styles.match(/\.panel-minimize-icon\s*\{([^}]+)\}/)?.[1];
 
   assert.ok(headerStart >= 0 && headerEnd > headerStart);

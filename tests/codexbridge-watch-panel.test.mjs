@@ -10,34 +10,38 @@ const stylePath = fileURLToPath(new URL('../src/content/codexbridge-watch.css', 
 const presentationPath = fileURLToPath(new URL('../src/content/codexbridge-watch-presentation.ts', import.meta.url));
 const feedbackPath = fileURLToPath(new URL('../src/content/codexbridge-watch-start-feedback.ts', import.meta.url));
 const autoWatchControlPath = fileURLToPath(new URL('../src/content/CodexBridgeAutoWatchControl.tsx', import.meta.url));
+const autoWatchDiagnosticsPath = fileURLToPath(new URL('../src/content/codexbridge-auto-watch-diagnostics.ts', import.meta.url));
+const panelBodyPath = fileURLToPath(new URL('../src/content/CodexBridgeWatchPanelBody.tsx', import.meta.url));
 const acknowledgerPath = fileURLToPath(new URL('../src/content/useCodexBridgeEventAcknowledger.ts', import.meta.url));
 const listStatusPath = fileURLToPath(new URL('../src/content/codexbridge-watch-list-status.tsx', import.meta.url));
 const answerActionsPath = fileURLToPath(new URL('../src/content/codexbridge-watch-answer-actions.ts', import.meta.url));
 
 test('watch UI selects terminal events and fetches only after an explicit click', async () => {
-  const [source, card] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(cardPath, 'utf8')]);
+  const [source, body, card] = await Promise.all([readFile(sourcePath, 'utf8'), readFile(panelBodyPath, 'utf8'), readFile(cardPath, 'utf8')]);
   assert.match(card, /C 通知・最終回答/);
   assert.match(card, /最終回答を取得/);
   assert.match(card, /onClick=\{onFetchAnswer\}/);
-  assert.match(source, /onFetchAnswer=\{\(\) => \{ void fetchSelectedAnswer\(\); \}\}/);
+  assert.match(body, /onFetchAnswer=\{actions\.fetchAnswer\}/);
   assert.match(source, /type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER,[\s\S]*?eventId: event\.eventId/);
   assert.match(source, /event\.connectionId !== currentConnectionId/);
   assert.match(source, /answerGeneration\.current/);
 });
 
 test('自動監視の技術情報は直近照合の理由・件数・時刻だけを表示し保存しない', async () => {
-  const source = await readFile(autoWatchControlPath, 'utf8');
+  const [source, diagnostics] = await Promise.all([
+    readFile(autoWatchControlPath, 'utf8'), readFile(autoWatchDiagnosticsPath, 'utf8'),
+  ]);
   assert.match(source, /直近の回答完了時照合/);
   assert.match(source, /phase6-technical-details/);
   assert.match(source, /subscribeCodexBridgeAutoWatchCompletionCheck/);
-  assert.match(source, /count: number \| null/);
+  assert.match(diagnostics, /count: number \| null/);
   assert.match(source, /registeredCount|registration\.count/);
   assert.match(source, /diagnosticScope\.current\.targetId !== targetId \|\| diagnosticScope\.current\.conversationId !== conversationId/);
   assert.match(source, /diagnostic\?\.scope === diagnosticScope\.current\.version/);
   assert.doesNotMatch(source, /chrome\.storage\.local\.set/);
-  assert.match(source, /next\?\.state === 'recovering' \|\| retryableFailure/);
-  assert.match(source, /window\.setTimeout\(\(\) => \{ void refreshWithRetry\(\); \}, 1_000\)/);
-  assert.match(source, /window\.clearTimeout\(retryTimer\)/);
+  assert.match(source, /refreshCoordinator\.register\('auto-watch-status'/);
+  assert.match(source, /refreshCoordinator\.report\('auto-watch-status', lastRefreshOutcome\.current\)/);
+  assert.doesNotMatch(source, /setTimeout\(\(\) => \{ void refreshWithRetry\(\); \}/);
   assert.doesNotMatch(source, /console\.(?:log|debug)\([^\n]*(?:turnKey|assistantMessageId|threadIds|text)/);
 });
 
@@ -127,23 +131,25 @@ test('別会話のwatch再登録成功を通知し、過去eventは元ownerの�
 });
 
 test('Aのthread選択・更新は監視開始を送らず、Bの明示ボタンだけがWATCH_STARTを起動する', async () => {
-  const [list, watch] = await Promise.all([readFile(fileURLToPath(new URL('../src/content/CodexBridgeList.tsx', import.meta.url)), 'utf8'), readFile(sourcePath, 'utf8')]);
+  const [list, watch, body] = await Promise.all([readFile(fileURLToPath(new URL('../src/content/CodexBridgeList.tsx', import.meta.url)), 'utf8'),
+    readFile(sourcePath, 'utf8'), readFile(panelBodyPath, 'utf8')]);
   assert.doesNotMatch(list, /CODEX_BRIDGE_WATCH_START|startWatch\(/);
   assert.match(list, /CODEX_BRIDGE_MCP_GET_THREADS/);
   assert.match(list, /setWatchFeedbackResetToken\(\(current\) => current \+ 1\)/);
   assert.match(list, /watchFeedbackResetToken=\{watchFeedbackResetToken\}/);
   assert.match(watch, /type: CODEX_BRIDGE_WATCH_START/);
-  assert.match(watch, /onClick=\{\(\) => \{ void startWatch\(\); \}\}/);
+  assert.match(watch, /start: \(\) => \{ void startWatch\(\); \}/);
+  assert.match(body, /onClick=\{actions\.start\}/);
   assert.equal((watch.match(/void startWatch\(\);/g) ?? []).length, 1);
 });
 
 test('選択変更・A更新・明示再試行で旧エラーを整理し、disabled理由と取得失敗を明示する', async () => {
-  const [source, presentation, listStatus] = await Promise.all([
-    readFile(sourcePath, 'utf8'), readFile(presentationPath, 'utf8'), readFile(listStatusPath, 'utf8'),
+  const [source, body, presentation, listStatus] = await Promise.all([
+    readFile(sourcePath, 'utf8'), readFile(panelBodyPath, 'utf8'), readFile(presentationPath, 'utf8'), readFile(listStatusPath, 'utf8'),
   ]);
   assert.match(source, /watchStartFeedback\.current\.invalidate\(\);\s*setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[selected\?\.targetId, selected\?\.threadId\]\)/);
   assert.match(source, /setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[watchFeedbackResetToken\]\)/);
-  assert.match(source, /refreshList\(kind: WatchListRequestKind = 'storage', clearStartError = false\)/);
+  assert.match(source, /refreshList\(kind: WatchListRequestKind = 'storage', clearStartError = false,[\s\S]*?reportRefresh = true,[\s\S]*?isCurrent: \(\) => boolean/);
   assert.match(source, /if \(clearStartError\) setWatchStartError\(''\)/);
   assert.match(source, /refreshList\('manual', true\)/);
   assert.match(source, /recordFailure\(ticket, currentWatchStartIdentity\(\)\)/);
@@ -151,12 +157,12 @@ test('選択変更・A更新・明示再試行で旧エラーを整理し、disa
   assert.match(source, /watchStartFeedback\.current\.isCurrent\(ticket, currentWatchStartIdentity\(\)\)/);
   const foregroundRefresh = source.slice(source.indexOf('const refreshForeground'), source.indexOf('const timer'));
   assert.doesNotMatch(foregroundRefresh, /setWatchStartError/);
-  assert.match(source, /watchStartError && <p className="codex-bridge-error" role="alert">\{watchStartError\}/);
-  assert.match(source, /aria-describedby=\{startDisabledReason \? startReasonId : undefined\}/);
+  assert.match(body, /model\.watchStartError && <p className="codex-bridge-error" role="alert">/);
+  assert.match(body, /aria-describedby=\{model\.startDisabledReason \? model\.startReasonId : undefined\}/);
   assert.match(presentation, /Aのスレッド一覧で対象を選択してください/);
   assert.match(presentation, /Bridge接続IDが未取得です/);
   assert.match(presentation, /会話IDを確認できません/);
-  assert.match(source, /<CodexBridgeWatchListStatus failure=\{listFailure\}/);
+  assert.match(body, /<CodexBridgeWatchListStatus failure=\{model\.listFailure\}/);
   assert.match(listStatus, /watchListFailureLabel\(failure\)/);
   assert.match(listStatus, /onClick=\{onRetry\}>再試行/);
   assert.match(listStatus, /保存済み一覧を表示中/);
@@ -164,8 +170,9 @@ test('選択変更・A更新・明示再試行で旧エラーを整理し、disa
 });
 
 test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一覧として表示しない', async () => {
-  const [source, coordinator, response, request, retry] = await Promise.all([
+  const [source, body, coordinator, response, request, retry] = await Promise.all([
     readFile(sourcePath, 'utf8'),
+    readFile(panelBodyPath, 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-list-coordinator.ts', import.meta.url)), 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-response.ts', import.meta.url)), 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-list-request.ts', import.meta.url)), 'utf8'),
@@ -183,8 +190,8 @@ test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一�
   assert.match(retry, /scheduleWatchListRetry/);
   assert.match(retry, /window\.setInterval\(update, 1_000\)/);
   assert.match(source, /listConversationId !== ownerConversationId \|\| listLoading \|\| listFailure[\s\S]*?\|\| !currentConnectionId/);
-  assert.match(source, /currentItems\.length === 0 && listIsCurrent && !listLoading && !listFailure/);
-  assert.match(source, /listIsCurrent && !listFailure \? `\$\{currentItems\.length\}件` : '—'/);
+  assert.match(body, /model\.currentItems\.length === 0 && model\.listIsCurrent && !model\.listLoading && !model\.listFailure/);
+  assert.match(body, /model\.listIsCurrent && !model\.listFailure \? `\$\{model\.currentItems\.length\}件` : '—'/);
   assert.match(source, /listFailureConversationId/);
   assert.match(source, /shouldRetainWatchListAfterFailure\(reason, listConversationId, ownerConversationId\)/);
   assert.match(source, /setCurrentConnectionId\(null\); setListFailure\(reason\)/);
@@ -194,7 +201,10 @@ test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一�
   assert.match(coordinator, /this\.nextRetryAt !== null/);
   assert.match(coordinator, /this\.retryAttempt \+= 1/);
   assert.match(coordinator, /this\.active/);
-  assert.match(response, /'sender-unverified' \| 'storage-error' \| 'invalid-response' \| 'timeout'/);
+  assert.match(response, /'sender-unverified' \| 'invalid-request' \| 'context-invalidated'[\s\S]*?'runtime-unavailable' \| 'permission-required'/);
+  assert.match(source, /refreshCoordinator\.register\('watch-list'/);
+  assert.match(source, /context\.mode === 'manual' \? 'manual' : 'retry'/);
+  assert.match(source, /useCodexBridgeWatchListRetry\([\s\S]*?false\)/);
 });
 
 test('retained or connection-mismatched data cannot launch stale operations', async () => {

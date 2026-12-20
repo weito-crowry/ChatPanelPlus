@@ -3,13 +3,13 @@ import type { WatchListRequestCoordinator } from './codexbridge-watch-list-coord
 import { scheduleWatchListRetry, watchListRetryRemainingSeconds, type WatchListRetrySnapshot } from './codexbridge-watch-list-retry.ts';
 
 export function useCodexBridgeWatchListRetry(snapshot: WatchListRetrySnapshot, coordinator: WatchListRequestCoordinator,
-  routeId: string | null, routeGeneration: number, onRetry: () => void): number | null {
+  routeId: string | null, routeGeneration: number, onRetry: () => void, scheduleRetry = true): number | null {
   const [now, setNow] = useState(Date.now);
   const retryCallback = useRef(onRetry);
   retryCallback.current = onRetry;
 
   useEffect(() => {
-    if (snapshot.status !== 'waiting_retry' || snapshot.nextRetryAt === null || snapshot.routeId === null
+    if (!scheduleRetry || snapshot.status !== 'waiting_retry' || snapshot.nextRetryAt === null || snapshot.routeId === null
       || snapshot.routeId !== routeId || snapshot.routeGeneration !== routeGeneration) return;
     const { nextRetryAt } = snapshot;
     const requestRouteId = snapshot.routeId;
@@ -20,7 +20,7 @@ export function useCodexBridgeWatchListRetry(snapshot: WatchListRetrySnapshot, c
     }, () => coordinator.isRouteCurrent(requestRouteId, requestRouteGeneration)
       && coordinator.getRetrySnapshot().status === 'waiting_retry' && coordinator.isRetryDue(),
     () => retryCallback.current());
-  }, [coordinator, snapshot.status, snapshot.nextRetryAt, snapshot.routeId, snapshot.routeGeneration, routeId, routeGeneration]);
+  }, [coordinator, snapshot.status, snapshot.nextRetryAt, snapshot.routeId, snapshot.routeGeneration, routeId, routeGeneration, scheduleRetry]);
 
   useEffect(() => {
     if (snapshot.status !== 'waiting_retry' || snapshot.nextRetryAt === null) return;

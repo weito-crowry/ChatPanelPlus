@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type ResolvedButton } from '../shared/default-ui';
 import { createChromeSettingsRepository, type SettingsRepository } from '../shared/settings-repository';
 import { DEFAULT_SETTINGS, type ExtensionSettings } from '../shared/settings';
@@ -21,6 +21,9 @@ import type { ResolvedTab } from '../shared/default-ui';
 import { useConversationPanelState } from './useConversationPanelState.ts';
 import { useConversationAudioMute } from './useConversationAudioMute.ts';
 import type { ConversationPanelWatchSelection } from '../shared/conversation-panel-state-repository.ts';
+import { conversationIdFromPath } from '../shared/conversation-route.ts';
+import { PanelRefreshCoordinator, type PanelRefreshReaderContext, type PanelRefreshSnapshot } from './panel-refresh-coordinator.ts';
+import { panelReadFailure } from './panel-refresh-outcome.ts';
 
 const ERROR_MESSAGES: Record<string, string> = {
   'editor-not-found': '入力欄が見つかりません。',
@@ -65,6 +68,9 @@ export interface PanelControllerState {
   readonly muteRevision: number;
   readonly getConversationMuteSnapshot: () => { readonly muted: boolean; readonly revision: number };
   readonly error: string;
+  readonly refreshCoordinator: PanelRefreshCoordinator;
+  readonly refreshSnapshot: PanelRefreshSnapshot;
+  readonly onRefreshPanel: () => void;
   readonly answerCompletionSoundEnabled: boolean;
   readonly answerCompletionSoundId: string;
   readonly answerCompletionSoundVolumePercent: number;
@@ -87,10 +93,32 @@ export interface PanelControllerState {
 export function usePanelController(): PanelControllerState {
   const repository = useRef<SettingsRepository | null>(null);
   if (!repository.current) repository.current = createChromeSettingsRepository();
+  const refreshCoordinatorRef = useRef<PanelRefreshCoordinator | null>(null);
+  if (!refreshCoordinatorRef.current) refreshCoordinatorRef.current = new PanelRefreshCoordinator();
+  const refreshCoordinator = refreshCoordinatorRef.current;
+  const routeIdentity = conversationIdFromPath(window.location.pathname);
+  useLayoutEffect(() => {
+    refreshCoordinator.setRoute(routeIdentity);
+    return () => refreshCoordinator.invalidate();
+  }, [refreshCoordinator, routeIdentity]);
+  useEffect(() => {
+    const onWake = () => refreshCoordinator.wake();
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') onWake(); };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onWake);
+    window.addEventListener('pageshow', onWake);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('pageshow', onWake);
+    };
+  }, [refreshCoordinator]);
+  const refreshSnapshot = useSyncExternalStore(refreshCoordinator.subscribe, refreshCoordinator.getSnapshot,
+    refreshCoordinator.getSnapshot);
   const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const model = createPanelViewModel(settings);
-  const conversationPanel = useConversationPanelState(model.tabs);
-  const conversationMute = useConversationAudioMute(conversationPanel.conversationId);
+  const conversationPanel = useConversationPanelState(model.tabs, refreshCoordinator);
+  const conversationMute = useConversationAudioMute(conversationPanel.conversationId, refreshCoordinator);
   const [error, setError] = useState('');
   const [manualPasteOpen, setManualPasteOpen] = useState(false);
   const [manualPasteText, setManualPasteText] = useState('');
@@ -130,22 +158,30 @@ export function usePanelController(): PanelControllerState {
     const repo = repository.current!;
     let active = true;
     let configRevision = 0;
+    const readSettings = async (context?: PanelRefreshReaderContext) => {
+      const revisionAtRead = configRevision;
+      const settingsResult = await repo.loadSettings();
+      if (!active || (context && !context.isCurrent())) return { skipped: true } as const;
+      if (!settingsResult.ok) return panelReadFailure(settingsResult.reason === 'corrupt-settings' ? 'invalid-settings' : 'storage-error');
+      if (configRevision === revisionAtRead) setSettings(settingsResult.settings);
+      return { ok: true } as const;
+    };
+    const unregisterRefresh = refreshCoordinator.register('settings', readSettings);
     const unsubscribeSettings = repo.subscribeSettings((next) => {
       configRevision += 1;
       setSettings(next);
     });
-    void repo.loadSettings().then((settingsResult) => {
-      if (!active) return;
-      if (configRevision === 0 && settingsResult.ok) {
-        setSettings(settingsResult.settings);
-      }
+    void readSettings().then((result) => {
+      if (!active || 'skipped' in result) return;
+      refreshCoordinator.report('settings', result);
     });
 
     return () => {
       active = false;
+      unregisterRefresh();
       unsubscribeSettings();
     };
-  }, []);
+  }, [refreshCoordinator]);
 
   function showResult(result: ReturnType<typeof insertAtBeginning>) {
     setError(result.ok ? '' : ERROR_MESSAGES[result.reason] ?? '入力欄の操作に失敗しました。');
@@ -223,6 +259,9 @@ export function usePanelController(): PanelControllerState {
     muteRevision: conversationMute.revision,
     getConversationMuteSnapshot: conversationMute.getSnapshot,
     error: error || conversationPanel.error || conversationMute.error,
+    refreshCoordinator,
+    refreshSnapshot,
+    onRefreshPanel: () => { void refreshCoordinator.refresh(); },
     answerCompletionSoundEnabled: settings.answerCompletionSoundEnabled === true,
     answerCompletionSoundId: settings.answerCompletionSoundId ?? 'tone-660',
     answerCompletionSoundVolumePercent: settings.answerCompletionSoundVolumePercent ?? DEFAULT_ANSWER_COMPLETION_SOUND_VOLUME_PERCENT,

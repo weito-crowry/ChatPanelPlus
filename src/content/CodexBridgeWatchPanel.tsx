@@ -10,7 +10,6 @@ import {
   type CodexBridgeWatchListData,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import type { CodexBridgeThread } from '../shared/codexbridge-mcp-protocol.ts';
-import { CodexBridgeAutoWatchControl } from './CodexBridgeAutoWatchControl.tsx';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import type { ConversationPanelWatchSelection } from '../shared/conversation-panel-state-repository.ts';
 import { clearCodexBridgeEventIds } from './codexbridge-event-clear.ts';
@@ -18,19 +17,17 @@ import {
   countCurrentOwnerTargetWatches, filterOwnedWatchData, watchStartDisabledReason,
 } from './codexbridge-watch-presentation.ts';
 import { codexBridgeWatchThreadLabel } from './codexbridge-thread-presentation.ts';
-import { CodexBridgeWatchList } from './CodexBridgeWatchList.tsx';
+import { CodexBridgeWatchPanelBody, type CodexBridgeWatchPanelBodyModel } from './CodexBridgeWatchPanelBody.tsx';
 import { CodexBridgeWatchStartFeedback, codexBridgeWatchStartFailureLabel, currentCodexBridgeWatchStartIdentity } from './codexbridge-watch-start-feedback.ts';
 import { stopOwnedCodexBridgeWatch } from './codexbridge-watch-actions.ts';
-import { WatchListRequestCoordinator, type WatchListRequestKind } from './codexbridge-watch-list-coordinator.ts';
+import { runManualWatchListFollowup, WatchListRequestCoordinator, type WatchListRequestKind } from './codexbridge-watch-list-coordinator.ts';
 import {
   isRecord,
   parseCodexBridgeFinalAnswer,
   type CodexBridgeWatchListFailureReason,
 } from './codexbridge-watch-response.ts';
-import { CodexBridgeNotificationCard } from './CodexBridgeNotificationCard.tsx';
 import { copyCodexBridgeAnswer, insertCodexBridgeAnswer } from './codexbridge-watch-answer-actions.ts';
 import { shouldRetainWatchListAfterFailure } from './codexbridge-watch-list-state.ts';
-import { CodexBridgeWatchListStatus } from './codexbridge-watch-list-status.tsx';
 import { requestCodexBridgeWatchList } from './codexbridge-watch-list-request.ts';
 import { useCodexBridgeWatchListRetry } from './useCodexBridgeWatchListRetry.ts';
 import { initialWatchListRetrySnapshot, type WatchListRetrySnapshot } from './codexbridge-watch-list-retry.ts';
@@ -41,6 +38,8 @@ import { subscribeCodexBridgeWatchStorageChanges } from './codexbridge-watch-sto
 import { useCodexBridgeWatchSummary } from './useCodexBridgeWatchSummary.ts';
 import { useCodexBridgeEventAcknowledger } from './useCodexBridgeEventAcknowledger.ts';
 import type { CodexBridgeWatchSummary } from './codexbridge-watch-summary.ts';
+import type { PanelRefreshCoordinator, PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
+import { panelReadFailure } from './panel-refresh-outcome.ts';
 type SelectedThread = Readonly<{ targetId: string; threadId: string }>;
 const NO_WATCH_ITEMS: readonly CodexBridgeWatchSnapshot[] = [];
 const NO_WATCH_EVENTS: readonly CodexBridgeTerminalEvent[] = [];
@@ -60,16 +59,18 @@ type Props = Readonly<{
   onAcknowledgeEvents?: (handler: (() => void) | null) => void;
   onTerminalEvents?: (events: readonly CodexBridgeTerminalEventSignal[]) => void;
   onWatchAdditions?: (batch: CodexBridgeWatchAdditionBatch) => void;
+  refreshCoordinator: PanelRefreshCoordinator;
 }>;
 export function CodexBridgeWatchPanel({
   selected, target, watchFeedbackResetToken = 0, foregroundEnabled, conversationId, routeGeneration, bridgeWatchSelection, bridgeEventSelection,
   threadCandidates = [], onSelectBridgeWatch, onSelectBridgeEvent, onSummaryChange, onAcknowledgeEvents, onTerminalEvents, onWatchAdditions,
+  refreshCoordinator,
 }: Props) {
   const [items, setItems] = useState<readonly CodexBridgeWatchSnapshot[]>([]);
   const [events, setEvents] = useState<readonly CodexBridgeTerminalEvent[]>([]);
   const [currentConnectionId, setCurrentConnectionId] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
-  const [listFailure, setListFailure] = useState<CodexBridgeWatchListFailureReason | 'runtime-unavailable' | 'timeout' | null>(null);
+  const [listFailure, setListFailure] = useState<CodexBridgeWatchListFailureReason | 'runtime-unavailable' | null>(null);
   const [listFailureConversationId, setListFailureConversationId] = useState<string | null>(null);
   const [listConversationId, setListConversationId] = useState<string | null>(null);
   const [listSnapshotAt, setListSnapshotAt] = useState<number | null>(null);
@@ -122,13 +123,14 @@ export function CodexBridgeWatchPanel({
   const currentEvents = listIsCurrent ? events : NO_WATCH_EVENTS;
   const autoWatchCount = countCurrentOwnerTargetWatches({ items: currentItems, ownerConversationId: conversationId,
     connectionId: currentConnectionId, targetId: target?.id ?? null, snapshotIsCurrent: listIsCurrent, listFailure: listFailure !== null });
-  const retryRemainingSeconds = useCodexBridgeWatchListRetry(retrySnapshot, listRequests.current, conversationId, routeGeneration, () => { void refreshList('retry'); });
+  const retryRemainingSeconds = useCodexBridgeWatchListRetry(retrySnapshot, listRequests.current, conversationId, routeGeneration,
+    () => { void refreshList('retry'); }, false);
   useCodexBridgeWatchSummary({ conversationId, listConversationId, listLoading, listFailure, listFailureConversationId,
     currentConnectionId, items: currentItems, events: currentEvents, operationBusy: busyKey !== '', notificationError,
     listSnapshotAt, retryStatus: retrySnapshot.status, retryRemainingSeconds }, onSummaryChange);
   const acknowledgeVisibleEvents = useCodexBridgeEventAcknowledger({ events: currentEvents, conversationId, routeGeneration,
     getCurrentOwner: getCurrentAckOwner, listIsCurrent, listLoading, listFailed: listFailure !== null || !listAvailable, busyKey,
-    refreshList: () => refreshList('action'), setBusyKey, setError, setNotificationError, onAcknowledgeEvents });
+    refreshList: async () => (await refreshList('action')) ?? false, setBusyKey, setError, setNotificationError, onAcknowledgeEvents });
 
   const currentWatchStartIdentity = () => currentCodexBridgeWatchStartIdentity(selectedRef.current, conversationIdRef.current);
   const publishRetrySnapshot = () => setRetrySnapshot(listRequests.current.getRetrySnapshot());
@@ -169,14 +171,23 @@ export function CodexBridgeWatchPanel({
     setCurrentConnectionId(null); setListFailure(reason); setListFailureConversationId(ownerConversationId);
   }
 
-  async function refreshList(kind: WatchListRequestKind = 'storage', clearStartError = false): Promise<boolean> {
+  async function refreshList(kind: WatchListRequestKind = 'storage', clearStartError = false, reportRefresh = true,
+    isCurrent: () => boolean = () => true): Promise<boolean | null> {
     const requestConversationId = conversationIdRef.current;
-    if (!requestConversationId) { setListLoading(false); return false; }
+    if (!requestConversationId) { setListLoading(false); return null; }
     if (clearStartError) setWatchStartError('');
+    if (kind === 'manual' && !reportRefresh) return runManualWatchListFollowup(listRequests.current,
+      requestConversationId, routeGenerationRef.current, () => runListRequest(requestConversationId, kind, reportRefresh),
+      () => { publishRetrySnapshot(); if (listRequests.current.takePendingStorageRefresh()) void refreshList('storage'); }, isCurrent);
+    return runListRequest(requestConversationId, kind, reportRefresh);
+  }
+
+  async function runListRequest(requestConversationId: string, kind: WatchListRequestKind,
+    reportRefresh: boolean): Promise<boolean | null> {
     const coordinator = listRequests.current;
     const token = coordinator.begin(requestConversationId, kind, routeGenerationRef.current);
     publishRetrySnapshot();
-    if (!token) return false;
+    if (!token) return null;
     const showLoading = token.kind === 'initial' || token.kind === 'manual';
     if (showLoading) setListLoading(true); let failureReason: CodexBridgeWatchListFailureReason = 'invalid-response';
     if (conversationIdFromPath(window.location.pathname) !== requestConversationId) {
@@ -184,6 +195,7 @@ export function CodexBridgeWatchPanel({
       coordinator.finish(token, false, 'sender-unverified');
       publishRetrySnapshot();
       setListLoading(false);
+      if (reportRefresh) refreshCoordinator.report('watch-list', panelReadFailure('sender-unverified'));
       return false;
     }
     let succeeded = false;
@@ -215,11 +227,25 @@ export function CodexBridgeWatchPanel({
           succeeded = false; failureReason = 'sender-unverified';
         }
         const finished = coordinator.finish(token, succeeded, failureReason); publishRetrySnapshot();
+        if (reportRefresh) refreshCoordinator.report('watch-list', succeeded ? { ok: true } : panelReadFailure(failureReason));
         setListLoading(false); if (finished && coordinator.takePendingStorageRefresh()) void refreshList('storage');
       }
     }
     return succeeded;
   }
+
+  useEffect(() => refreshCoordinator.register('watch-list', async (context): Promise<PanelRefreshReadResult> => {
+    if (!context.isCurrent() || !context.routeIdentity || context.routeIdentity !== conversationIdRef.current) return { skipped: true };
+    const succeeded = await refreshList(context.mode === 'manual' ? 'manual' : 'retry', false, false, context.isCurrent);
+    if (!context.isCurrent()) return { skipped: true };
+    if (succeeded === null) return panelReadFailure('runtime-unavailable');
+    if (succeeded) return { ok: true };
+    const retryState = listRequests.current.getRetrySnapshot();
+    const reason = retryState.failureReason ?? 'runtime-unavailable';
+    return retryState.status === 'terminal_failure'
+      ? { ok: false, retryable: false, reason }
+      : panelReadFailure(reason);
+  }), [refreshCoordinator]);
 
   useEffect(() => {
     watchStartFeedback.current.invalidate();
@@ -450,50 +476,24 @@ export function CodexBridgeWatchPanel({
       <small id={startReasonId} role="status">会話IDを確認できないため、監視情報を表示・変更していません。</small>
     </section>
   );
-  return (
-    <>
-    <section className="codex-bridge-watch phase6-card phase6-card-b" aria-label="選択スレッド・監視中">
-      <div className="codex-bridge-heading">
-        <h2>B 選択スレッド・監視中</h2>
-        <span>{listIsCurrent && !listFailure ? `${currentItems.length}件` : '—'}</span>
-      </div>
-      <CodexBridgeAutoWatchControl targetId={target?.id ?? null} targetName={target?.name ?? null}
-        conversationId={conversationId} routeGeneration={routeGeneration} watchingThreadCount={autoWatchCount} />
-      {selectedWatch
-        ? <button type="button" className="codex-bridge-button" onClick={() => { void stopWatch(selectedWatch); }}
-          disabled={!listAvailable || busyKey !== ''}>
-          {busyKey === `stop:${selectedWatch.watchId}` ? '解除中…' : '選択threadの監視を解除'}
-        </button>
-        : <>
-        <button type="button" className="codex-bridge-button" onClick={() => { void startWatch(); }}
-          disabled={startDisabledReason !== ''} aria-describedby={startDisabledReason ? startReasonId : undefined}
-          title={startDisabledReason || '選択threadの監視を開始'}>
-          {busyKey.startsWith('start:') ? '登録中…' : '選択threadの監視を開始'}
-        </button>
-        {startDisabledReason && <small id={startReasonId} className="codex-bridge-note" role="status">{startDisabledReason}</small>}
-        </>}
-      {listLoading && <p className="codex-bridge-empty" role="status">監視一覧を読み込み中…</p>}
-      <CodexBridgeWatchListStatus failure={listFailure} hasSnapshot={listIsCurrent} lastSuccessAt={listSnapshotAt}
-        connectionKnown={Boolean(currentConnectionId)} loading={listLoading} retryStatus={retrySnapshot.status}
-        retryRemainingSeconds={retryRemainingSeconds} onRetry={() => { void refreshList('manual', true); }} />
-      {error && <p className="codex-bridge-error" role="alert">{error}</p>}
-      {watchStartError && <p className="codex-bridge-error" role="alert">{watchStartError}</p>}
-      {watchMessage && <p className="codex-bridge-note" role="status">{watchMessage}</p>}
-      {currentItems.length === 0 && listIsCurrent && !listLoading && !listFailure
-        && <p className="codex-bridge-empty">監視対象はありません。threadを選んで明示的に開始してください。</p>}
-      {currentItems.length > 0 && <CodexBridgeWatchList items={currentItems} currentConnectionId={currentConnectionId}
-        selection={bridgeWatchSelection} threadCandidates={threadCandidates} busyKey={busyKey} actionsAvailable={listAvailable}
-        onSelect={selectWatch} onStop={(item) => { void stopWatch(item); }} />}
-    </section>
-    <CodexBridgeNotificationCard conversationId={conversationId} events={currentEvents}
-      selectedEvent={selectedEvent} selectedEventId={bridgeEventSelection}
-      currentConnectionId={currentConnectionId} listAvailable={listAvailable}
-      busyKey={busyKey || (listLoading || listFailure || !currentConnectionId ? 'loading' : '')} answerBusy={answerBusy}
-      answerMessage={answerMessage} operationMessage={eventOperationMessage} displayedAnswer={displayedAnswer}
-      threadLabel={(targetId, threadId) => codexBridgeWatchThreadLabel(threadCandidates, targetId, threadId, false)}
-      onAcknowledge={() => { void acknowledgeVisibleEvents(); }} onClear={() => { void clearVisibleEvents(); }} onSelectEvent={selectEvent}
-      onFetchAnswer={() => { void fetchSelectedAnswer(); }} onCopyAnswer={copyAnswer} onInsertAnswer={insertAnswer}
-    />
-    </>
-  );
+  const viewModel: CodexBridgeWatchPanelBodyModel = {
+    selected: bridgeWatchSelection, target, conversationId, routeGeneration, refreshCoordinator, watchingThreadCount: autoWatchCount,
+    selectedWatch: selectedWatch ?? null, busyKey, listAvailable, startDisabledReason, startReasonId, listLoading, listIsCurrent,
+    listFailure, listSnapshotAt, retryStatus: retrySnapshot.status, retryRemainingSeconds, error, watchStartError, watchMessage,
+    currentItems, currentEvents, threadCandidates, selectedEvent, bridgeEventSelection, currentConnectionId, answerBusy,
+    answerMessage, eventOperationMessage, displayedAnswer,
+  };
+  return <CodexBridgeWatchPanelBody model={viewModel} actions={{
+    start: () => { void startWatch(); },
+    stop: (item) => { void stopWatch(item); },
+    retry: () => { void refreshList('manual', true); },
+    selectWatch,
+    acknowledge: () => { void acknowledgeVisibleEvents(); },
+    clear: () => { void clearVisibleEvents(); },
+    selectEvent,
+    fetchAnswer: () => { void fetchSelectedAnswer(); },
+    copyAnswer,
+    insertAnswer,
+    threadLabel: (targetId, threadId) => codexBridgeWatchThreadLabel(threadCandidates, targetId, threadId, false),
+  }} />;
 }

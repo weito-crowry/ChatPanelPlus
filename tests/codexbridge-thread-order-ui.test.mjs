@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const sourcePath = fileURLToPath(new URL('../src/content/CodexBridgeList.tsx', import.meta.url));
+const viewPath = fileURLToPath(new URL('../src/content/CodexBridgeThreadListPanel.tsx', import.meta.url));
 const modePath = fileURLToPath(new URL('../src/content/CodexBridgeThreadModePicker.tsx', import.meta.url));
 const mainPath = fileURLToPath(new URL('../src/content/main.tsx', import.meta.url));
 const labelsPath = fileURLToPath(new URL('../src/content/codexbridge-thread-status-labels.ts', import.meta.url));
@@ -19,8 +20,9 @@ test('Bridge取得モードは実行中を既定にし、通常一覧とaccessib
 });
 
 test('running_onlyと通常cursor要求を分け、切替は選択と監視を保持する', async () => {
-  const [source, filter] = await Promise.all([
-    readFile(sourcePath, 'utf8'), readFile(new URL('../src/content/CodexBridgeProjectFolderFilter.tsx', import.meta.url), 'utf8'),
+  const [source, view, filter] = await Promise.all([
+    readFile(sourcePath, 'utf8'), readFile(viewPath, 'utf8'),
+    readFile(new URL('../src/content/CodexBridgeProjectFolderFilter.tsx', import.meta.url), 'utf8'),
   ]);
   assert.match(source, /\.\.\.\(terminalContext\.current\.mode === 'running' \? \{ runningOnly: true \} : \{\}\)/);
   assert.match(source, /const displayedThreads = sortCodexBridgeThreadsByActivity\(threads\)/);
@@ -28,7 +30,7 @@ test('running_onlyと通常cursor要求を分け、切替は選択と監視を�
   assert.match(filter, /visibleThreads\.map\(\(thread, index\) =>/);
   assert.match(filter, /const isSelected = selected\?\.targetId === thread\.targetId/);
   assert.match(source, /<CodexBridgeWatchPanel[\s\S]*?selected=\{selected \? \{/);
-  const nextPage = source.match(/\{listMode === 'normal' && nextCursor && \([\s\S]*?次ページ[\s\S]*?\)\}/)?.[0];
+  const nextPage = view.match(/\{listMode === 'normal' && nextCursor && \([\s\S]*?次ページ[\s\S]*?\)\}/)?.[0];
   assert.ok(nextPage, 'next-page control remains available');
   assert.match(source, /requestTracker\.current\?\.selectMode\(mode\)/);
   assert.match(source, /requestTracker\.current\?\.selectTarget\(value\)/);
@@ -42,7 +44,7 @@ test('running_onlyと通常cursor要求を分け、切替は選択と監視を�
 });
 
 test('未読込・実行中0件・通常ページ0件・要求失敗の案内を区別する', async () => {
-  const source = await readFile(sourcePath, 'utf8');
+  const source = await readFile(viewPath, 'utf8');
   assert.match(source, /!threadsLoaded && <p className="codex-bridge-empty">thread一覧は未読込です。/);
   assert.match(source, /Bridgeが返した実行中threadはありません。/);
   assert.match(source, /この通常一覧ページにthreadはありません。/);
