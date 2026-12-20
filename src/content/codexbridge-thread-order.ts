@@ -45,9 +45,7 @@ export function isNeedsReconciliationWorkflowRoot(thread: CodexBridgeThread): bo
   const isWorkflowRoot = thread.taskKind === 'workflow_root'
     || thread.currentExecution?.taskKind === 'workflow_root'
     || thread.lastTurn?.taskKind === 'workflow_root';
-  return isWorkflowRoot && (thread.workflowLifecycle === 'needs_reconciliation'
-    || thread.currentExecution?.workflowLifecycle === 'needs_reconciliation'
-    || thread.lastTurn?.workflowLifecycle === 'needs_reconciliation');
+  return isWorkflowRoot && thread.currentExecution?.workflowLifecycle === 'needs_reconciliation';
 }
 
 export function filterRunningOnlyWorkflowRoots(threads: readonly CodexBridgeThread[]): CodexBridgeThread[] {

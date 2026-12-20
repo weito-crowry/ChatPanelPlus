@@ -18,8 +18,20 @@ function thread(id: string, lifecycle?: string) {
   } as unknown as CodexBridgeThreadPage['threads'][number];
 }
 
+function rootWithStaleLastTurn(id: string, state: string, lifecycle: string) {
+  return {
+    targetId: 'target', id, title: id, preview: null, cwd: null, updatedAt: null,
+    taskKind: 'workflow_root',
+    currentExecution: { state, taskKind: 'workflow_root', workflowLifecycle: lifecycle },
+    lastTurn: { taskKind: 'workflow_root', workflowLifecycle: 'needs_reconciliation' },
+    needsAttention: null,
+  } as unknown as CodexBridgeThreadPage['threads'][number];
+}
+
 test('running_only summaryは接続IDを保持し、件数とthread一覧からneeds_reconciliation rootだけ除く', async () => {
-  const page: CodexBridgeThreadPage = { threads: [thread('root', 'needs_reconciliation'), thread('unknown')], nextCursor: null };
+  const page: CodexBridgeThreadPage = { threads: [thread('root', 'needs_reconciliation'), thread('unknown'),
+    rootWithStaleLastTurn('stale-last-turn-running', 'running', 'running'),
+    rootWithStaleLastTurn('stale-last-turn-unknown', 'unknown', 'unknown')], nextCursor: null };
   const response: CodexBridgeReadResponse<CodexBridgeThreadPage> = {
     ok: true, data: page, runningSnapshot: {
       connectionId: 'connection-a', freshness: 'fresh', observedAt: '2026-12-20T10:00:00.000Z', ageMs: 0, reason: null,
@@ -27,8 +39,10 @@ test('running_only summaryは接続IDを保持し、件数とthread一覧からn
   };
   const summary = await fetchRunningThreadSummary('target', 'foreground', false, async () => response, () => true);
   assert.equal(summary?.connectionId, 'connection-a');
-  assert.deepEqual(summary?.threads?.map(({ id }) => id), ['unknown']);
-  assert.equal(formatRunningThreadCount(summary!, 'target', 'connected', 'connection-a').value, 1);
+  assert.deepEqual(summary?.threads?.map(({ id }) => id), [
+    'unknown', 'stale-last-turn-running', 'stale-last-turn-unknown',
+  ]);
+  assert.equal(formatRunningThreadCount(summary!, 'target', 'connected', 'connection-a').value, 3);
 });
 
 test('一時失敗の理由と同じconnection identityをsummary loaderから返す', async () => {

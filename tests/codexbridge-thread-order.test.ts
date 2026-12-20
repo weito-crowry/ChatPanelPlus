@@ -100,12 +100,37 @@ test('running_onlyのneeds_reconciliation Workflow rootだけを一覧・件数�
     taskKind: 'workflow_root',
     currentExecution: { state: 'unknown', workflowLifecycle: 'unknown' },
   } as unknown as CodexBridgeThread;
-  const response = [root, otherUnknown, otherRootState];
+  const staleLastTurnWithRunningExecution = {
+    ...thread('stale-last-turn-running', { state: 'running' }),
+    taskKind: 'workflow_root',
+    currentExecution: { state: 'running', taskKind: 'workflow_root', workflowLifecycle: 'running' },
+    lastTurn: { taskKind: 'workflow_root', workflowLifecycle: 'needs_reconciliation' },
+  } as unknown as CodexBridgeThread;
+  const staleLastTurnWithUnknownExecution = {
+    ...thread('stale-last-turn-unknown', { state: 'unknown' }),
+    taskKind: 'workflow_root',
+    currentExecution: { state: 'unknown', taskKind: 'workflow_root', workflowLifecycle: 'unknown' },
+    lastTurn: { taskKind: 'workflow_root', workflowLifecycle: 'needs_reconciliation' },
+  } as unknown as CodexBridgeThread;
+  const staleThreadLifecycle = {
+    ...thread('stale-thread-lifecycle', { state: 'running' }),
+    taskKind: 'workflow_root',
+    workflowLifecycle: 'needs_reconciliation',
+    currentExecution: { state: 'running', taskKind: 'workflow_root', workflowLifecycle: 'running' },
+  } as unknown as CodexBridgeThread;
+  const response = [root, otherUnknown, otherRootState, staleLastTurnWithRunningExecution,
+    staleLastTurnWithUnknownExecution, staleThreadLifecycle];
   assert.equal(isNeedsReconciliationWorkflowRoot(root), true);
   assert.equal(isNeedsReconciliationWorkflowRoot(otherUnknown), false);
-  assert.deepEqual(filterRunningOnlyWorkflowRoots(response).map(({ id }) => id), ['unknown-native', 'unknown-root']);
+  assert.equal(isNeedsReconciliationWorkflowRoot(staleLastTurnWithRunningExecution), false);
+  assert.equal(isNeedsReconciliationWorkflowRoot(staleLastTurnWithUnknownExecution), false);
+  assert.equal(isNeedsReconciliationWorkflowRoot(staleThreadLifecycle), false);
+  assert.deepEqual(filterRunningOnlyWorkflowRoots(response).map(({ id }) => id), [
+    'unknown-native', 'unknown-root', 'stale-last-turn-running', 'stale-last-turn-unknown', 'stale-thread-lifecycle',
+  ]);
   assert.deepEqual(filterCodexBridgeThreads(response, false).map(({ id }) => id), [
-    'reconciliation-root', 'unknown-native', 'unknown-root',
+    'stale-last-turn-running', 'stale-thread-lifecycle', 'reconciliation-root', 'unknown-native', 'unknown-root',
+    'stale-last-turn-unknown',
   ]);
 });
 
