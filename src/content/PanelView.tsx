@@ -29,7 +29,9 @@ const MIN_ICON_SVG = <svg className="panel-minimize-icon" viewBox="0 0 24 24" ar
   <path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
 </svg>;
 
-type BridgeConnection = Readonly<{ state: 'loading' | 'connected' | 'error'; targetId: string | null; targetName: string | null }>;
+type BridgeConnection = Readonly<{
+  state: 'loading' | 'connected' | 'error'; targetId: string | null; targetName: string | null; connectionId: string | null;
+}>;
 
 export function PanelView({
   model,
@@ -74,7 +76,9 @@ export function PanelView({
     return () => window.clearInterval(timer);
   }, [refreshSnapshot.nextRetryAt]);
   const refreshLabel = refreshStatusLabel(refreshSnapshot, refreshClock);
-  const [bridgeConnection, setBridgeConnection] = useState<BridgeConnection>({ state: 'loading', targetId: null, targetName: null });
+  const [bridgeConnection, setBridgeConnection] = useState<BridgeConnection>({
+    state: 'loading', targetId: null, targetName: null, connectionId: null,
+  });
   const [runningSummary, setRunningSummary] = useState<RunningThreadSummary>({ targetId: null, threads: null, status: 'loading' });
   const [bridgeSummary, setBridgeSummary] = useState<CodexBridgeWatchSummary | null>(null);
   const routeConversationId = conversationIdFromPath(window.location.pathname);

@@ -32,7 +32,7 @@ export type CodexBridgePanelHandlerOptions = Readonly<{
   extensionId: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-  readService?: Pick<CodexBridgeReadService, 'readTargets' | 'readThreads' | 'readStatus' | 'readRunningSnapshot'>;
+  readService?: Pick<CodexBridgeReadService, 'readTargets' | 'readThreads' | 'readStatus' | 'readRunningSnapshot' | 'resolveAccess'>;
 }>;
 
 const CHATGPT_ORIGIN = 'https://chatgpt.com';
@@ -129,10 +129,14 @@ export function createCodexBridgePanelHandler(options: CodexBridgePanelHandlerOp
     if (!isTrustedSender(sender, options.extensionId)) return null;
     const request = readRequest(message);
     if (!request) return { ok: false, reason: 'protocol-error' };
+    let connectionId: string | null = null;
 
     try {
       if (request.type === CODEX_BRIDGE_MCP_GET_TARGETS) {
-        return { ok: true, data: await readService.readTargets('foreground') };
+        const access = await readService.resolveAccess();
+        connectionId = access.connectionId;
+        if (!connectionId || !access.readTargets) return { ok: false, reason: access.failure ?? 'unknown-error' };
+        return { ok: true, data: await access.readTargets('foreground'), connectionId };
       }
       if (request.type === CODEX_BRIDGE_MCP_GET_THREADS) {
         if (request.runningOnly === true) {
@@ -141,6 +145,7 @@ export function createCodexBridgePanelHandler(options: CodexBridgePanelHandlerOp
             priority, force: request.refresh === 'force',
           });
           const runningSnapshot = {
+            connectionId: snapshot.connectionId,
             freshness: snapshot.freshness,
             observedAt: snapshot.observedAt,
             ageMs: snapshot.ageMs,
@@ -148,13 +153,14 @@ export function createCodexBridgePanelHandler(options: CodexBridgePanelHandlerOp
           } as const;
           return snapshot.ok
             ? { ok: true, data: snapshot.page, runningSnapshot }
-            : { ok: false, reason: snapshot.reason };
+            : { ok: false, reason: snapshot.reason, runningSnapshot };
         }
         return { ok: true, data: await readService.readThreads(request.targetId, request.cursor, request.priority ?? 'foreground') };
       }
       return { ok: true, data: await readService.readStatus(request.targetId, request.threadId, 'manual') };
     } catch (error) {
-      return { ok: false, reason: responseForError(error) };
+      return { ok: false, reason: responseForError(error),
+        ...(connectionId ? { connectionId } : {}) };
     }
   };
 }

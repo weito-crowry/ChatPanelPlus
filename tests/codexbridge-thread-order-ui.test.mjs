@@ -26,6 +26,8 @@ test('running_onlyと通常cursor要求を分け、切替は選択と監視を�
   ]);
   assert.match(source, /\.\.\.\(terminalContext\.current\.mode === 'running' \? \{ runningOnly: true \} : \{\}\)/);
   assert.match(source, /const displayedThreads = sortCodexBridgeThreadsByActivity\(threads\)/);
+  assert.match(source, /const pageThreads = request\.mode === 'running' \? filterRunningOnlyWorkflowRoots\(response\.data\.threads\) : response\.data\.threads/);
+  assert.match(source, /setThreads\(updated\);[\s\S]*?threads: updated/);
   assert.doesNotMatch(source, /filterCodexBridgeThreads\(threads/);
   assert.match(filter, /visibleThreads\.map\(\(thread, index\) =>/);
   assert.match(filter, /const isSelected = selected\?\.targetId === thread\.targetId/);

@@ -4,7 +4,9 @@ import type { CodexBridgeThread } from '../src/shared/codexbridge-mcp-protocol.t
 import { CodexBridgeRequestTracker, mergeCodexBridgeThreads } from '../src/content/codexbridge-request-tracker.ts';
 import {
   classifyCodexBridgeThreadActivity,
+  filterRunningOnlyWorkflowRoots,
   filterCodexBridgeThreads,
+  isNeedsReconciliationWorkflowRoot,
   sortCodexBridgeThreadsByActivity,
 } from '../src/content/codexbridge-thread-order.ts';
 
@@ -84,6 +86,27 @@ test('実行中のみfilterは確定・推定だけを返し、OFFでは全一�
   assert.deepEqual(filterCodexBridgeThreads(threads, true).map(({ id }) => id), ['running', 'estimated']);
   assert.equal(filterCodexBridgeThreads(threads, false).length, 4);
   assert.deepEqual(filterCodexBridgeThreads([], true), []);
+});
+
+test('running_onlyのneeds_reconciliation Workflow rootだけを一覧・件数対象から除く', () => {
+  const root = {
+    ...thread('reconciliation-root', { state: 'unknown' }),
+    taskKind: 'workflow_root',
+    currentExecution: { state: 'unknown', workflowLifecycle: 'needs_reconciliation' },
+  } as unknown as CodexBridgeThread;
+  const otherUnknown = thread('unknown-native', { state: 'unknown' });
+  const otherRootState = {
+    ...thread('unknown-root', { state: 'unknown' }),
+    taskKind: 'workflow_root',
+    currentExecution: { state: 'unknown', workflowLifecycle: 'unknown' },
+  } as unknown as CodexBridgeThread;
+  const response = [root, otherUnknown, otherRootState];
+  assert.equal(isNeedsReconciliationWorkflowRoot(root), true);
+  assert.equal(isNeedsReconciliationWorkflowRoot(otherUnknown), false);
+  assert.deepEqual(filterRunningOnlyWorkflowRoots(response).map(({ id }) => id), ['unknown-native', 'unknown-root']);
+  assert.deepEqual(filterCodexBridgeThreads(response, false).map(({ id }) => id), [
+    'reconciliation-root', 'unknown-native', 'unknown-root',
+  ]);
 });
 
 test('表示モードと対象を切り替えると古い一覧応答を破棄し、通常一覧のcursorを維持する', () => {

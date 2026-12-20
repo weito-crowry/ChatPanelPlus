@@ -1,6 +1,6 @@
 # ChatPanelPlus Phase 6 — メインパネル外観・Bridge表示仕様
 
-更新日: 2026-11-22
+更新日: 2026-12-20
 状態: Phase 6 UIとrunning_only CPP連携を実装・自動検証し、2026-11-22にそれぞれバックアップ後`pnpm build`で登録済みrepo直下`dist/`へ配備済み。running_only CPP commit `4cee26e980e2bfaf32e0f2a299c86a0c4082073d`のChrome reloadと実機確認は未実施で、現在のChrome表示・動作を示すものではない。Bridge再起動はユーザー報告済みだが、稼働サービスの`tools/list` schemaはこの接続から確認できていない。
 
 ## 目的と対象
@@ -33,13 +33,14 @@ Phase 6では通常、Bridge詳細展開、最小化の3状態を扱う。白〜
 
 ## Bridge barの表示値とデータ境界
 
-- **実行中:** 選択中targetへ`codex_threads(running_only=true)`を要求し、Bridgeが返したthread数を確定・推定の区別なく表示する。Bridgeの認識範囲に基づく件数であり、Bridgeが把握していないthreadまで含む完全性は保証しない。通常20件ページから推定しない。接続中・未取得・失敗・未対応では`—`と状況tooltipを表示し、真の0件だけ0とする。
+- **実行中:** 選択中targetへ`codex_threads(running_only=true)`を要求し、Bridgeが返したthread数を確定・推定の区別なく表示する。Bridgeの認識範囲に基づく件数であり、Bridgeが把握していないthreadまで含む完全性は保証しない。通常20件ページから推定しない。初回未取得・対象/接続切替・未対応では`—`と状況tooltipを表示し、同一対象/接続の一時失敗・更新中は最終成功件数を古い値として理由と最終成功時刻付きで表示する。真の0件だけ0とする。
 - **監視中:** 既存のowner conversation-specific summaryを使用する。
 - **通知:** 未確認終了通知を持つwatch identityの重複除外件数を使用する。既存のowner会話別集計を維持する。
 - **接続状態／対象マシン:** 現行接続状態と選択中targetなど、取得済みの実データのみを表示する。接続失敗や未取得を接続中・0件に見せない。
 - Aの取得modeは「実行中（既定）」と「通常一覧」。実行中modeは`running_only=true`を使い、返却threadをclient側で実行状態filterしない。通常一覧modeは既存の`limit=20`とcursorを維持し、読み込み済み候補のC12優先順を適用する。mode/target切替時は古い非同期応答を破棄し、監視対象の選択をmode切替で解除しない。
 - MCP `tools/list`で`codex_threads.inputSchema.properties.running_only`がbooleanと確認できた場合だけ実行中要求を送る。欠落・不明schemaのBridgeや、実行中要求を拒否するremote targetでは実行中件数を`—`にしてBridge更新待ち／取得失敗を示し、通常一覧modeは使用可能にする。実行中要求はtargetと`running_only`だけを送り、cursor/history/page limitと混ぜない。通常一覧は従来どおり通常APIの20件cursorを使う。
-- 実行中件数は実行中modeの返却、または通常一覧modeで別途実行した`running_only`取得から更新する。target変更・接続エラー・失敗・未対応時に古い件数を残さず、通常／展開／最小化で同じtargetの同じsummaryを使う。初回取得・手動更新のみで、定期pollingは追加しない。
+- 実行中件数は実行中modeの返却、または通常一覧modeで別途実行した`running_only`取得から更新する。初回・手動更新に加え、パネルが表示中かつ前面なら最短5秒、背面または最小化中なら最短30秒で再取得し、terminal event等の既存更新契機も使う。要求中・一時失敗時は同一connection/targetの最終成功件数を古い値として残し、更新中または失敗理由と最終成功時刻を示す。初回未取得は`—`、target/connection切替時は前の値を破棄する。通常／展開／最小化では同じtarget summaryを使う。`codex_threads(running_only=true)`のtools/callだけ10秒timeoutとし、その他のMCP通信は4秒を保つ。
+- running_only応答では、`task_kind=workflow_root`かつ`current_execution.status=needs_reconciliation`のWorkflow rootだけを実行中一覧・件数から除く。その他の未知状態は残し、通常一覧にはWorkflow rootも保持する。
 
 ## ID・会話owner・アクセシビリティ
 
@@ -108,3 +109,10 @@ Phase 6では通常、Bridge詳細展開、最小化の3状態を扱う。白〜
 | `manifest.json` | 762 | `b1e0d5ba2de4ddf2745b263680499afe09b6f1ba1c7ba6c029d00841a06c3f72` |
 | `offscreen.html` | 203 | `da70320eef06462e7c45b661b857c98c8c9fb21cc7a8e1bd9904fbf87e8683a5` |
 | `offscreen.js` | 3635 | `2c7a28c4914fd38a4e9c4ddd8f9605ffd045af4dbc369faa249e469f1d32dd65` |
+
+## 実行中一覧取得の遅延・一時失敗対応（2026-12-20）
+
+- `codex_threads(running_only=true)` のtools/callだけtimeoutを10秒にし、他のMCP通信は4秒のままとする。
+- 同一connection/targetの更新中・一時失敗では最終成功件数を保持し、古い値であること、失敗理由または更新中、最終成功時刻をtooltipに示す。初回未取得とconnection/target切替後は旧値を表示しない。
+- running_only結果は一覧と件数で同じWorkflow root除外を行う。除外対象は`task_kind=workflow_root`かつ`current_execution.status=needs_reconciliation`のみとし、通常一覧と他の未知状態は保持する。
+- CPP実装と自動検証はレビュー前の変更であり、Chrome reload・実機受入・配備は未実施。

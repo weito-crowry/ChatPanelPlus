@@ -103,6 +103,13 @@ const trustedSender = {
   tab: { id: 13, url: 'https://chatgpt.com/c/abc' },
 };
 
+function assertRunningReadFailure(response: Awaited<ReturnType<ReturnType<typeof createCodexBridgePanelHandler>>>, reason: string) {
+  assert.equal(response?.ok, false);
+  if (response?.ok) return;
+  assert.equal(response.reason, reason);
+  assert.equal(typeof response.runningSnapshot?.connectionId, 'string');
+}
+
 test('targets are projected to bounded fields and never return the session token', async () => {
   const { handler, requests } = createMock({
     token: 'panel-secret',
@@ -113,10 +120,13 @@ test('targets are projected to bounded fields and never return the session token
   });
   const response = await handler({ type: CODEX_BRIDGE_MCP_GET_TARGETS }, trustedSender);
 
-  assert.deepEqual(response, { ok: true, data: [
+  assert.equal(response?.ok, true);
+  if (!response?.ok) return;
+  assert.deepEqual(response.data, [
     { id: 'machine-1', name: 'Desk', kind: 'local', available: true },
     { id: 'machine-2', name: 'Remote', kind: 'remote', available: null },
-  ] });
+  ]);
+  assert.equal(typeof response.connectionId, 'string');
   assert.deepEqual(requests.filter(({ payload }) => payload.method === 'tools/call')
     .map(({ payload }) => (payload.params as { name: string }).name), ['codex_targets']);
   assert.equal(requests.some(({ headers }) => headers.get('authorization') === 'Bearer panel-secret'), true);
@@ -178,7 +188,7 @@ test('thread pages request bounded history-free data, deduplicate external rows 
 test('旧Bridgeのschemaでは実行中取得を拒否し、通常の20件cursor一覧は維持する', async () => {
   const mock = createMock({ threads: { threads: [{ id: 'normal-row' }], next_cursor: 'next' } });
   const unsupported = await mock.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS, targetId: 'machine-1', runningOnly: true }, trustedSender);
-  assert.deepEqual(unsupported, { ok: false, reason: 'running-only-unsupported' });
+  assertRunningReadFailure(unsupported, 'running-only-unsupported');
   assert.equal(mock.requests.some(({ payload }) => payload.method === 'tools/call'), false);
 
   const normal = await mock.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS, targetId: 'machine-1', cursor: 'cursor-2' }, trustedSender);
@@ -191,16 +201,14 @@ test('旧Bridgeのschemaでは実行中取得を拒否し、通常の20件cursor
 
 test('未知schemaとremote targetの実行中非対応は隠さず、通常一覧は継続できる', async () => {
   const invalidSchema = createMock({ runningOnlySchema: 'invalid' });
-  assert.deepEqual(await invalidSchema.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS, targetId: 'machine-1', runningOnly: true }, trustedSender), {
-    ok: false, reason: 'running-only-unsupported',
-  });
+  assertRunningReadFailure(await invalidSchema.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS,
+    targetId: 'machine-1', runningOnly: true }, trustedSender), 'running-only-unsupported');
   assert.equal(invalidSchema.requests.some(({ payload }) => payload.method === 'tools/call'), false);
 
   const remote = createMock({ runningOnlySchema: true, remoteRunningUnsupported: true,
     threads: { threads: [{ id: 'regular' }], external_threads: [], next_cursor: 'cursor-2' } });
-  assert.deepEqual(await remote.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS, targetId: 'machine-1', runningOnly: true }, trustedSender), {
-    ok: false, reason: 'readonly-probe-failed',
-  });
+  assertRunningReadFailure(await remote.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS,
+    targetId: 'machine-1', runningOnly: true }, trustedSender), 'readonly-probe-failed');
   const regular = await remote.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS, targetId: 'machine-1' }, trustedSender);
   assert.equal(regular?.ok, true);
   const calls = remote.requests.filter(({ payload }) => payload.method === 'tools/call');
@@ -226,9 +234,26 @@ test('対応Bridgeの実行中結果はrunning_onlyだけを送り、100件超�
     threads: Array.from({ length: 1001 }, (_, index) => ({ id: `running-${index}`, target_id: 'machine-1' })),
     external_threads: [], next_cursor: null,
   } });
-  assert.deepEqual(await excessive.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS, targetId: 'machine-1', runningOnly: true }, trustedSender), {
-    ok: false, reason: 'protocol-error',
-  });
+  assertRunningReadFailure(await excessive.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS,
+    targetId: 'machine-1', runningOnly: true }, trustedSender), 'protocol-error');
+});
+
+test('running_only契約のneeds_reconciliationはworkflow root current_execution.statusとして届く', async () => {
+  const mock = createMock({ runningOnlySchema: true, threads: { threads: [
+    { id: 'root-reconcile', task_kind: 'workflow_root', current_execution: { state: 'unknown', status: 'needs_reconciliation' } },
+    { id: 'root-unknown', task_kind: 'workflow_root', current_execution: { state: 'unknown', status: 'unknown' } },
+    { id: 'ordinary', current_execution: { state: 'unknown', status: 'needs_reconciliation' } },
+  ], external_threads: [], next_cursor: null } });
+  const response = await mock.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS,
+    targetId: 'machine-1', runningOnly: true }, trustedSender);
+  assert.equal(response?.ok, true);
+  if (!response?.ok) return;
+  const rows = (response.data as CodexBridgeThreadPage).threads;
+  assert.equal(rows.length, 3);
+  assert.equal(rows.find(({ id }) => id === 'root-reconcile')?.taskKind, 'workflow_root');
+  assert.equal(rows.find(({ id }) => id === 'root-reconcile')?.currentExecution?.workflowLifecycle, 'needs_reconciliation');
+  assert.equal(rows.find(({ id }) => id === 'root-unknown')?.currentExecution?.workflowLifecycle, 'unknown');
+  assert.equal(rows.find(({ id }) => id === 'ordinary')?.currentExecution?.workflowLifecycle, 'needs_reconciliation');
 });
 
 test('実行中取得ではcursor混在と非null next_cursorを拒否する', async () => {
@@ -239,9 +264,8 @@ test('実行中取得ではcursor混在と非null next_cursorを拒否する', a
   assert.equal(mixed.requests.some(({ payload }) => payload.method === 'tools/call'), false);
 
   const malformed = createMock({ runningOnlySchema: true, threads: { threads: [{ id: 'one' }], next_cursor: 'next' } });
-  assert.deepEqual(await malformed.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS, targetId: 'machine-1', runningOnly: true }, trustedSender), {
-    ok: false, reason: 'protocol-error',
-  });
+  assertRunningReadFailure(await malformed.handler({ type: CODEX_BRIDGE_MCP_GET_THREADS,
+    targetId: 'machine-1', runningOnly: true }, trustedSender), 'protocol-error');
 });
 
 test('runtime message guard rejects unknown thread options but accepts only a boolean runningOnly flag', async () => {
@@ -319,15 +343,22 @@ test('last_turn status is distinct from current_execution and missing or invalid
 
 test('malformed tool data and tool errors are explicit; target listing also accepts MCP SSE text results', async () => {
   const malformed = createMock({ targets: { target: [] } });
-  assert.deepEqual(await malformed.handler({ type: CODEX_BRIDGE_MCP_GET_TARGETS }, trustedSender), {
-    ok: false, reason: 'protocol-error',
-  });
+  const malformedResponse = await malformed.handler({ type: CODEX_BRIDGE_MCP_GET_TARGETS }, trustedSender);
+  assert.equal(malformedResponse?.ok, false);
+  if (malformedResponse?.ok) return;
+  assert.equal(malformedResponse.reason, 'protocol-error');
+  assert.equal(typeof malformedResponse.connectionId, 'string');
   const toolError = createMock({ toolError: true });
   const failed = await toolError.handler({ type: CODEX_BRIDGE_MCP_GET_TARGETS }, trustedSender);
-  assert.deepEqual(failed, { ok: false, reason: 'readonly-probe-failed' });
+  assert.equal(failed?.ok, false);
+  if (failed?.ok) return;
+  assert.equal(failed.reason, 'readonly-probe-failed');
+  assert.equal(typeof failed.connectionId, 'string');
   assert.equal(JSON.stringify(failed).includes('private provider detail'), false);
   const sse = createMock({ responseMode: 'sse', targets: { targets: [] } });
-  assert.deepEqual(await sse.handler({ type: CODEX_BRIDGE_MCP_GET_TARGETS }, trustedSender), { ok: true, data: [] });
+  const sseResult = await sse.handler({ type: CODEX_BRIDGE_MCP_GET_TARGETS }, trustedSender);
+  assert.equal(sseResult?.ok, true);
+  if (sseResult?.ok) assert.deepEqual(sseResult.data, []);
 });
 
 test('permission and HTTP auth failures are explicit without exposing connection secrets', async () => {
@@ -339,7 +370,10 @@ test('permission and HTTP auth failures are explicit without exposing connection
   for (const [httpStatus, reason] of [[401, 'authentication-required'], [403, 'forbidden']] as const) {
     const mock = createMock({ httpStatus, token: 'private-token' });
     const response = await mock.handler({ type: CODEX_BRIDGE_MCP_GET_TARGETS }, trustedSender);
-    assert.deepEqual(response, { ok: false, reason });
+    assert.equal(response?.ok, false);
+    if (response?.ok) return;
+    assert.equal(response.reason, reason);
+    assert.equal(typeof response.connectionId, 'string');
     assert.equal(JSON.stringify(response).includes('private-token'), false);
   }
 });
@@ -369,6 +403,7 @@ test('running_only snapshotはfreshness metadataを返し、同一handlerのcach
   const first = await mock.handler(request, trustedSender);
   assert.equal(first?.ok, true);
   if (!first?.ok) return;
+  assert.equal(typeof first.runningSnapshot?.connectionId, 'string');
   assert.equal(first.runningSnapshot?.freshness, 'fresh');
   assert.equal(first.runningSnapshot?.reason, null);
   assert.equal(typeof first.runningSnapshot?.observedAt, 'string');
