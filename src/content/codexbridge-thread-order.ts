@@ -40,3 +40,14 @@ export function filterCodexBridgeThreads(
     ? ordered.filter((thread) => classifyCodexBridgeThreadActivity(thread) !== 'inactive')
     : ordered;
 }
+
+export function isNeedsReconciliationWorkflowRoot(thread: CodexBridgeThread): boolean {
+  const isWorkflowRoot = thread.taskKind === 'workflow_root'
+    || thread.currentExecution?.taskKind === 'workflow_root'
+    || thread.lastTurn?.taskKind === 'workflow_root';
+  return isWorkflowRoot && thread.currentExecution?.workflowLifecycle === 'needs_reconciliation';
+}
+
+export function filterRunningOnlyWorkflowRoots(threads: readonly CodexBridgeThread[]): CodexBridgeThread[] {
+  return threads.filter((thread) => !isNeedsReconciliationWorkflowRoot(thread));
+}

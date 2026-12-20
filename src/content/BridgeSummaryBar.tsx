@@ -14,7 +14,9 @@ type Props = Readonly<{
   compact?: boolean;
   conversationId: string | null;
   watchSummary: CodexBridgeWatchSummary | null;
-  connection: Readonly<{ state: 'loading' | 'connected' | 'error'; targetId: string | null; targetName: string | null }>;
+  connection: Readonly<{
+    state: 'loading' | 'connected' | 'error'; targetId: string | null; targetName: string | null; connectionId: string | null;
+  }>;
   runningSummary: RunningThreadSummary;
   notificationSnapshot?: UnifiedConversationNotificationSnapshot | null;
   notificationStatus?: 'loading' | 'ready' | 'error';
@@ -33,14 +35,15 @@ function threadName(threads: readonly Pick<CodexBridgeThread, 'id' | 'targetId' 
 }
 
 function runningDetail(runningSummary: RunningThreadSummary, targetId: string | null,
-  connectionState: Props['connection']['state']) {
-  const count = formatRunningThreadCount(runningSummary, targetId, connectionState);
+  connectionState: Props['connection']['state'], connectionId: string | null) {
+  const count = formatRunningThreadCount(runningSummary, targetId, connectionState, connectionId);
   const threads = connectionState === 'connected' && targetId === runningSummary.targetId
+    && connectionId === runningSummary.connectionId
     && ['ready', 'stale', 'unknown'].includes(runningSummary.status) ? runningSummary.threads : null;
   const empty = threads?.length === 0;
   return <>
     {!threads && <p role="status">{count.title}</p>}
-    {threads && runningSummary.status === 'stale' && <p role="status">一覧の最終確認: {runningSummary.observedAt ?? '時刻不明'}。表示件数は最新状態ではありません。</p>}
+    {threads && runningSummary.status === 'stale' && <p role="status">{count.title}</p>}
     {threads && runningSummary.status === 'unknown' && <p role="status">一覧の鮮度を確認できていません。件数は未確定です。</p>}
     {empty && <p role="status">実行中threadはありません。</p>}
     {threads && threads.length > 0 && <ul className="phase6-counter-list" aria-label="running_only thread一覧">
@@ -103,7 +106,7 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
   const popoverController = popoverControllerRef.current;
   useEffect(() => () => popoverController.dispose(), [popoverController]);
 
-  const runningCount = formatRunningThreadCount(runningSummary, connection.targetId, connection.state);
+  const runningCount = formatRunningThreadCount(runningSummary, connection.targetId, connection.state, connection.connectionId);
   const targetName = connection.targetName?.trim();
   const connectionLabel = connection.state === 'loading' ? '接続状況を確認中'
     : connection.state === 'error' ? '接続できません'
@@ -117,7 +120,9 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
   const notificationDescription = 'クリックすると、現在の会話のChatGPT回答とCodex通知の未確認snapshotを確認済みにします。履歴は保持されます。';
   const watchRetryStatus = currentSummary?.status === 'error'
     ? watchListRetryStatusLabel(currentSummary.retryStatus, currentSummary.retryRemainingSeconds) : null;
-  const runningKey = `${connection.targetId ?? 'none'}:${runningSummary.targetId ?? 'none'}`;
+  const runningKey = `${connection.connectionId ?? 'none'}:${connection.targetId ?? 'none'}:${runningSummary.targetId ?? 'none'}`;
+  const currentRunningThreads = connection.connectionId === runningSummary.connectionId
+    && connection.targetId === runningSummary.targetId ? runningSummary.threads : null;
   const watchKey = conversationId ?? 'no-conversation';
 
   return (
@@ -134,7 +139,7 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
           onPointerEnter={() => popoverController.pointerEnter('running')}
           onPointerLeave={() => popoverController.pointerLeave('running')}
           onRequestClose={() => popoverController.close('running')}>
-          {runningDetail(runningSummary, connection.targetId, connection.state)}
+          {runningDetail(runningSummary, connection.targetId, connection.state, connection.connectionId)}
         </BridgeSummaryCounter>
         <BridgeSummaryCounter key={`watch:${watchKey}`} label="監視中" value={watchingCount}
           description="現在の会話から登録した監視対象と最新状態です。" open={openCounter === 'watch'}
@@ -143,7 +148,7 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
           onPointerEnter={() => popoverController.pointerEnter('watch')}
           onPointerLeave={() => popoverController.pointerLeave('watch')}
           onRequestClose={() => popoverController.close('watch')}>
-          {watchDetail(currentSummary, runningSummary.threads)}
+          {watchDetail(currentSummary, currentRunningThreads)}
         </BridgeSummaryCounter>
         <BridgeSummaryCounter key={`notification:${watchKey}`} label="通知" value={notificationCount} description={notificationDescription}
           onActivate={onAcknowledgeNotifications} disabled={notificationDisabled} open={openCounter === 'notification'}
@@ -152,7 +157,7 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
           onPointerEnter={() => popoverController.pointerEnter('notification')}
           onPointerLeave={() => popoverController.pointerLeave('notification')}
           onRequestClose={() => popoverController.close('notification')}>
-          {notificationDetail(currentNotifications, notificationStatus, runningSummary.threads)}
+          {notificationDetail(currentNotifications, notificationStatus, currentRunningThreads)}
         </BridgeSummaryCounter>
       </div>
       {!compact && onToggle && (

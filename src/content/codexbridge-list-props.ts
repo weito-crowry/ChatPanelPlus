@@ -13,7 +13,7 @@ export type CodexBridgeListProps = Readonly<{
   onSelectBridgeWatch?: (selection: ConversationPanelWatchSelection | null) => void;
   onSelectBridgeEvent?: (eventId: string | null) => void;
   onConnectionChange?: (connection: Readonly<{
-    state: CodexBridgeConnectionState; targetId: string | null; targetName: string | null;
+    state: CodexBridgeConnectionState; targetId: string | null; targetName: string | null; connectionId: string | null;
   }>) => void;
   currentProjectId?: string | null;
   refreshCoordinator: PanelRefreshCoordinator;

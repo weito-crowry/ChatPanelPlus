@@ -133,6 +133,7 @@ export type CodexBridgeMcpTestResponse =
 
 export type CodexBridgeReadFailureReason = CodexBridgeMcpDiagnosticCode | 'settings-unavailable';
 export type CodexBridgeRunningSnapshotInfo = Readonly<{
+  connectionId: string | null;
   freshness: 'fresh' | 'stale' | 'error';
   observedAt: string | null;
   ageMs: number | null;
@@ -141,10 +142,12 @@ export type CodexBridgeRunningSnapshotInfo = Readonly<{
 export type CodexBridgeReadResponse<T> = Readonly<{
   ok: true;
   data: T;
+  connectionId?: string | null;
   runningSnapshot?: CodexBridgeRunningSnapshotInfo;
 }> | Readonly<{
   ok: false;
   reason: CodexBridgeReadFailureReason;
+  connectionId?: string | null;
   runningSnapshot?: CodexBridgeRunningSnapshotInfo;
 }>;
 

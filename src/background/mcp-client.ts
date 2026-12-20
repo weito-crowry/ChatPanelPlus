@@ -13,7 +13,7 @@ import {
 } from '../shared/codexbridge-mcp-protocol.ts';
 import type { CodexBridgeFinalAnswerResult } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { linkLiveCodexBridgeExecutionTurn } from '../shared/codexbridge-thread-monitor-protocol.ts';
-import { McpTransportError, StreamableHttpMcpTransport } from './mcp-transport.ts';
+import { McpTransportError, StreamableHttpMcpTransport, type McpTimeoutScheduler } from './mcp-transport.ts';
 import {
   parseCodexBridgeFinalAnswer,
   parseCodexBridgeFinalAnswerResponse,
@@ -22,6 +22,7 @@ import { validateWorkflowRootStatusPayload } from './workflow-root-status-payloa
 
 type InitializeResult = Readonly<{ protocolVersion?: unknown }>;
 type ToolsListResult = Readonly<{ tools?: unknown }>;
+export const CODEX_BRIDGE_RUNNING_THREADS_TIMEOUT_MS = 10_000;
 
 export type McpConnectionTestResult = Readonly<{
   protocolVersion: string;
@@ -280,7 +281,9 @@ export class CodexBridgeMcpClient {
   private toolsFlight: Promise<readonly Record<string, unknown>[]> | null = null;
   private sessionEpoch = 0;
 
-  constructor(endpoint: string, token: string, options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}) {
+  constructor(endpoint: string, token: string, options: {
+    fetchImpl?: typeof fetch; timeoutMs?: number; timeoutScheduler?: McpTimeoutScheduler;
+  } = {}) {
     this.transport = new StreamableHttpMcpTransport(endpoint, token, options);
   }
 
@@ -320,7 +323,8 @@ export class CodexBridgeMcpClient {
       target_id: targetId, include_history: false, limit: 20,
       ...(cursor === undefined ? {} : { cursor }),
     };
-    return readThreads(await this.callReadonlyTool('codex_threads', args), targetId, runningOnly);
+    return readThreads(await this.callReadonlyTool('codex_threads', args,
+      runningOnly ? CODEX_BRIDGE_RUNNING_THREADS_TIMEOUT_MS : undefined), targetId, runningOnly);
   }
 
   async readStatus(targetId: string, threadId: string): Promise<CodexBridgeThreadStatus> {
@@ -438,7 +442,8 @@ export class CodexBridgeMcpClient {
     }
   }
 
-  private async callReadonlyTool(name: 'codex_targets' | 'codex_threads' | 'codex_status' | 'codex_final_answer', argumentsValue: Record<string, unknown>): Promise<unknown> {
+  private async callReadonlyTool(name: 'codex_targets' | 'codex_threads' | 'codex_status' | 'codex_final_answer',
+    argumentsValue: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
     if (!this.negotiatedProtocolVersion) await this.initializeSession();
     let availableTools = this.availableTools;
     if (!availableTools) {
@@ -451,7 +456,7 @@ export class CodexBridgeMcpClient {
     }
     const requestSessionEpoch = this.sessionEpoch;
     try {
-      return await this.callToolResult(name, argumentsValue);
+      return await this.callToolResult(name, argumentsValue, timeoutMs);
     } catch (error) {
       if (!isSessionExpired(error)) throw error;
       if (this.sessionEpoch === requestSessionEpoch) await this.initializeSession(true);
@@ -462,12 +467,12 @@ export class CodexBridgeMcpClient {
       if (name === 'codex_threads' && argumentsValue.running_only === true && !this.runningOnlySupported) {
         throw new McpTransportError('running-only-unsupported');
       }
-      return this.callToolResult(name, argumentsValue);
+      return this.callToolResult(name, argumentsValue, timeoutMs);
     }
   }
 
-  private async callToolResult(name: string, argumentsValue: Record<string, unknown>): Promise<unknown> {
-    const result: unknown = await this.transport.request('tools/call', { name, arguments: argumentsValue });
+  private async callToolResult(name: string, argumentsValue: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
+    const result: unknown = await this.transport.request('tools/call', { name, arguments: argumentsValue }, timeoutMs);
     if (isRecord(result) && result.isError === true) throw new McpTransportError('readonly-probe-failed');
     if (!isRecord(result)) throw new McpTransportError('protocol-error');
     return result;

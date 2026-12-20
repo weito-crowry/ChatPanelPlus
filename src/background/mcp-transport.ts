@@ -51,7 +51,15 @@ export class McpTransportError extends Error {
 }
 type JsonRpcEnvelope = Readonly<Record<string, unknown>>;
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+export type McpTimeoutScheduler = Readonly<{
+  setTimeout: (callback: () => void, delayMs: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+}>;
 const MAX_MCP_RESPONSE_BYTES = 8 * 1024 * 1024;
+const defaultTimeoutScheduler: McpTimeoutScheduler = {
+  setTimeout: (callback, delayMs) => globalThis.setTimeout(callback, delayMs),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -83,15 +91,19 @@ export class StreamableHttpMcpTransport {
   private readonly token: string;
   private readonly fetchImpl: FetchLike;
   private readonly timeoutMs: number;
+  private readonly timeoutScheduler: McpTimeoutScheduler;
   private nextId = 0;
   private sessionId: string | null = null;
   private protocolVersion: string | null = null;
 
-  constructor(endpoint: string, token: string, options: { fetchImpl?: FetchLike; timeoutMs?: number } = {}) {
+  constructor(endpoint: string, token: string, options: {
+    fetchImpl?: FetchLike; timeoutMs?: number; timeoutScheduler?: McpTimeoutScheduler;
+  } = {}) {
     this.endpoint = endpoint;
     this.token = token;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.timeoutMs = options.timeoutMs ?? 10_000;
+    this.timeoutScheduler = options.timeoutScheduler ?? defaultTimeoutScheduler;
   }
 
   clearSession(): void {
@@ -103,9 +115,9 @@ export class StreamableHttpMcpTransport {
     this.protocolVersion = protocolVersion;
   }
 
-  async request<T>(method: string, params: unknown): Promise<T> {
+  async request<T>(method: string, params: unknown, timeoutMs = this.timeoutMs): Promise<T> {
     const id = ++this.nextId;
-    const result = await this.exchange({ jsonrpc: '2.0', id, method, params }, id, method);
+    const result = await this.exchange({ jsonrpc: '2.0', id, method, params }, id, method, timeoutMs);
     return result as T;
   }
 
@@ -113,10 +125,11 @@ export class StreamableHttpMcpTransport {
     await this.exchange({ jsonrpc: '2.0', method, ...(params === undefined ? {} : { params }) }, null, method);
   }
 
-  private async exchange(payload: unknown, expectedId: number | null, method: string): Promise<unknown> {
+  private async exchange(payload: unknown, expectedId: number | null, method: string,
+    timeoutMs = this.timeoutMs): Promise<unknown> {
     const controller = new AbortController();
     let timedOut = false;
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    let timeoutHandle: unknown;
     const work = (async () => {
       const headers = new Headers({
         Accept: 'application/json, text/event-stream',
@@ -168,11 +181,11 @@ export class StreamableHttpMcpTransport {
       return matched.result;
     })();
     const timeout = new Promise<never>((_resolve, reject) => {
-      timeoutHandle = setTimeout(() => {
+      timeoutHandle = this.timeoutScheduler.setTimeout(() => {
         timedOut = true;
         controller.abort();
         reject(new McpTransportError('timeout', { stage: 'timeout' }));
-      }, this.timeoutMs);
+      }, timeoutMs);
     });
     try {
       return await Promise.race([work, timeout]);
@@ -185,7 +198,7 @@ export class StreamableHttpMcpTransport {
         ...(errorName ? { errorName } : {}),
       });
     } finally {
-      if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+      if (timeoutHandle !== undefined) this.timeoutScheduler.clearTimeout(timeoutHandle);
     }
   }
 
