@@ -318,6 +318,64 @@ test('route切替とunmount相当のroute破棄はqueued manual followupをcance
   }
 });
 
+test('action refresh waits for an in-flight storage LIST and performs one authoritative follow-up', async () => {
+  const coordinator = new WatchListRequestCoordinator();
+  const active = coordinator.begin('conversation-A', 'storage', 7);
+  assert.ok(active);
+  assert.equal(coordinator.begin('conversation-A', 'storage', 7), null);
+  let followupCount = 0;
+  const response = deferred<boolean>();
+  const action = coordinator.runActionFollowup('conversation-A', 7, async () => {
+    followupCount += 1;
+    const token = coordinator.begin('conversation-A', 'action', 7);
+    assert.ok(token);
+    const succeeded = await response.promise;
+    coordinator.finish(token, succeeded);
+    return succeeded;
+  });
+  await Promise.resolve();
+  assert.equal(followupCount, 0);
+
+  assert.equal(coordinator.finish(active, true), true);
+  assert.equal(coordinator.takePendingStorageRefresh(), false);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(followupCount, 1);
+  response.resolve(true);
+  assert.equal(await action, true);
+  assert.equal(coordinator.takePendingStorageRefresh(), false);
+});
+
+test('action follow-up cancels on route change and preserves backoff after a real in-flight failure', async () => {
+  const cancelledCoordinator = new WatchListRequestCoordinator();
+  const active = cancelledCoordinator.begin('conversation-A', 'initial', 7);
+  assert.ok(active);
+  let cancelledFollowupCount = 0;
+  const cancelled = cancelledCoordinator.runActionFollowup('conversation-A', 7, async () => {
+    cancelledFollowupCount += 1;
+    return true;
+  });
+  await Promise.resolve();
+  cancelledCoordinator.setRoute('conversation-B', 8);
+  assert.equal(await cancelled, null);
+  assert.equal(cancelledFollowupCount, 0);
+
+  const failedCoordinator = new WatchListRequestCoordinator(() => 0);
+  const failedRequest = failedCoordinator.begin('conversation-A', 'storage', 7);
+  assert.ok(failedRequest);
+  let retryRequestCount = 0;
+  const failedAction = failedCoordinator.runActionFollowup('conversation-A', 7, async () => {
+    retryRequestCount += 1;
+    return failedCoordinator.begin('conversation-A', 'action', 7) !== null;
+  });
+  await Promise.resolve();
+  assert.equal(failedCoordinator.finish(failedRequest, false, 'timeout'), true);
+  assert.equal(await failedAction, false);
+  assert.equal(retryRequestCount, 1);
+  assert.equal(failedCoordinator.getRetrySnapshot().status, 'waiting_retry');
+  assert.equal(failedCoordinator.getRetrySnapshot().nextRetryAt, 5_000);
+});
+
 test('timeoutはUI要求を解放し、遅い応答や拒否を未処理Promiseにしない', async () => {
   const timer = fakeTimers();
   const old = deferred<string>();

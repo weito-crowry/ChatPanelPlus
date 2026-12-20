@@ -15,6 +15,18 @@ export type CodexBridgeEventAckAttempt = CodexBridgeEventAckResult | Readonly<{
 
 export type CodexBridgeEventAckOwner = Readonly<{ conversationId: string | null; generation: number }>;
 
+export function codexBridgeEventAckNotificationError(result: CodexBridgeEventAckAttempt, refreshed: boolean): string | null {
+  if (result.status === 'empty' || result.status === 'busy' || result.status === 'cancelled') return null;
+  if (!refreshed) return `通知確認 ${result.confirmedCount}/${result.totalCount} 件。最新一覧を再取得できず、未確認件数は未取得です。`;
+  if (result.status === 'failed') {
+    return `通知確認に失敗しました（${result.confirmedCount}/${result.totalCount}件）。正規一覧へ同期済みです。未確認分は再試行できます。`;
+  }
+  if (result.status === 'partial') {
+    return `通知確認が一部失敗しました（${result.confirmedCount}/${result.totalCount}件）。上部の件数は最新一覧へ同期済みです。未確認分は再試行できます。`;
+  }
+  return null;
+}
+
 export class CodexBridgeEventAcknowledger {
   private inFlight = false;
 

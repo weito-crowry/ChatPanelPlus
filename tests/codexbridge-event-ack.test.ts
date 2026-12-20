@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCodexBridgeThreadMonitorMessageHandler } from '../src/background/codexbridge-thread-monitor.ts';
 import { CODEX_BRIDGE_WATCH_ACK_EVENTS } from '../src/shared/codexbridge-thread-monitor-protocol.ts';
-import { acknowledgeCodexBridgeEventIds } from '../src/content/codexbridge-event-ack.ts';
-import { CodexBridgeEventAcknowledger } from '../src/content/codexbridge-event-ack.ts';
+import { acknowledgeCodexBridgeEventIds, codexBridgeEventAckNotificationError,
+  CodexBridgeEventAcknowledger } from '../src/content/codexbridge-event-ack.ts';
+import { WatchListRequestCoordinator } from '../src/content/codexbridge-watch-list-coordinator.ts';
 
 function eventIds(count: number): string[] {
   return Array.from({ length: count }, (_, index) => `event-${index}`);
@@ -173,4 +174,45 @@ test('共通ack controllerは部分失敗を返し、未確認snapshotの残り�
   });
   assert.deepEqual(batches, [128, 1]);
   assert.deepEqual(result, { status: 'partial', totalCount: 129, confirmedCount: 128 });
+});
+
+test('ACK成功後にin-flight LISTを待って通知0件を確認すれば誤エラーを表示しない', async () => {
+  const coordinator = new WatchListRequestCoordinator();
+  const active = coordinator.begin('conversation-a', 'storage', 4);
+  assert.ok(active);
+  assert.equal(coordinator.begin('conversation-a', 'storage', 4), null);
+  let ackBatchCount = 0;
+  const ackResult = await new CodexBridgeEventAcknowledger().acknowledge({
+    events: ['event-a', 'event-b'].map((eventId) => ({ eventId, ownerConversationId: 'conversation-a', acknowledgedAt: null })),
+    ownerConversationId: 'conversation-a', ownerGeneration: 4,
+    getCurrentOwner: () => ({ conversationId: 'conversation-a', generation: 4 }),
+    async sendBatch(ids) { ackBatchCount += 1; assert.deepEqual(ids, ['event-a', 'event-b']); return true; },
+  });
+  if (ackResult.status !== 'complete') assert.fail('ACK request should complete once');
+  let listReadCount = 0;
+  const followup = coordinator.runActionFollowup('conversation-a', 4, async () => {
+    listReadCount += 1;
+    const token = coordinator.begin('conversation-a', 'action', 4);
+    assert.ok(token);
+    const remainingEvents: readonly string[] = [];
+    coordinator.finish(token, true);
+    return remainingEvents.length === 0;
+  });
+  await Promise.resolve();
+  assert.equal(listReadCount, 0);
+  coordinator.finish(active, true);
+  assert.equal(coordinator.takePendingStorageRefresh(), false);
+
+  const refreshed = await followup;
+  assert.equal(refreshed, true);
+  assert.equal(listReadCount, 1);
+  assert.equal(ackBatchCount, 1);
+  assert.equal(codexBridgeEventAckNotificationError(ackResult, refreshed), null);
+});
+
+test('実際の一覧取得失敗と部分ACKの通知文言を維持する', () => {
+  const complete = { status: 'complete' as const, totalCount: 2, confirmedCount: 2 };
+  const partial = { status: 'partial' as const, totalCount: 2, confirmedCount: 1 };
+  assert.match(codexBridgeEventAckNotificationError(complete, false) ?? '', /未確認件数は未取得です/);
+  assert.match(codexBridgeEventAckNotificationError(partial, true) ?? '', /通知確認が一部失敗しました（1\/2件）/);
 });
