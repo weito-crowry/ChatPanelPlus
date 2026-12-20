@@ -1,10 +1,16 @@
 import type { CodexBridgeTerminalEvent, CodexBridgeFinalAnswerResult } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { eventKindLabel, eventStatusLabel, finalAnswerLabel } from './codexbridge-watch-presentation.ts';
 import { CodexBridgeTerminalAnswerAutoReflectControl } from './CodexBridgeTerminalAnswerAutoReflectControl.tsx';
+import type { UnifiedConversationNotification, UnifiedConversationNotificationSnapshot } from '../shared/conversation-notifications-protocol.ts';
 
 type Props = Readonly<{
   conversationId: string | null;
   events: readonly CodexBridgeTerminalEvent[];
+  notifications: readonly UnifiedConversationNotification[];
+  notificationStatus: 'loading' | 'ready' | 'error';
+  notificationSnapshot: UnifiedConversationNotificationSnapshot | null;
+  notificationOperationBusy: boolean;
+  notificationError: string | null;
   selectedEvent: CodexBridgeTerminalEvent | null;
   selectedEventId: string | null;
   currentConnectionId: string | null;
@@ -15,7 +21,7 @@ type Props = Readonly<{
   operationMessage: string;
   displayedAnswer: CodexBridgeFinalAnswerResult | null;
   threadLabel: (targetId: string, threadId: string) => string;
-  onAcknowledge: () => void;
+  onAcknowledge?: (snapshot: UnifiedConversationNotificationSnapshot) => Promise<boolean>;
   onClear: () => void;
   onSelectEvent: (eventId: string) => void;
   onFetchAnswer: () => void;
@@ -30,32 +36,47 @@ function dateLabel(value: string | null): string {
 }
 
 export function CodexBridgeNotificationCard({
-  conversationId, events, selectedEvent, selectedEventId, currentConnectionId, listAvailable, busyKey, answerBusy, answerMessage,
+  conversationId, events, notifications, notificationStatus, notificationSnapshot, notificationOperationBusy, notificationError,
+  selectedEvent, selectedEventId, currentConnectionId, listAvailable, busyKey, answerBusy, answerMessage,
   operationMessage, displayedAnswer, threadLabel, onAcknowledge, onClear, onSelectEvent, onFetchAnswer, onCopyAnswer, onInsertAnswer,
 }: Props) {
+  const chatgptNotifications = notifications.filter((notification) => notification.source === 'chatgpt');
   return (
     <section className="phase6-card phase6-card-c" aria-label="通知・最終回答">
       <div className="codex-bridge-event-heading">
         <h2>C 通知・最終回答</h2>
-        <button type="button" className="codex-bridge-button" onClick={onAcknowledge}
-          disabled={!listAvailable || busyKey !== '' || !events.some((event) => !event.acknowledgedAt)}>
-          {busyKey === 'acknowledge' ? '確認中…' : '未確認の終了通知を確認'}
+        <button type="button" className="codex-bridge-button"
+          onClick={() => { if (notificationSnapshot && onAcknowledge) void onAcknowledge(notificationSnapshot); }}
+          disabled={notificationStatus !== 'ready' || notificationOperationBusy || busyKey !== ''
+            || !onAcknowledge || !notifications.some((notification) => !notification.acknowledgedAt)}>
+          {notificationOperationBusy ? '確認中…' : '未確認通知を確認'}
         </button>
         <button type="button" className="codex-bridge-button" onClick={onClear}
-          disabled={!listAvailable || busyKey !== '' || events.length === 0}>
+          disabled={notificationStatus !== 'ready' || busyKey !== '' || notifications.length === 0}>
           {busyKey === 'clear' ? '削除中…' : '通知をクリア'}
         </button>
       </div>
       <CodexBridgeTerminalAnswerAutoReflectControl conversationId={conversationId} />
       {operationMessage && <p className="codex-bridge-note" role="status">{operationMessage}</p>}
+      {notificationStatus === 'error' && <p className="codex-bridge-error" role="alert">通知snapshotを取得できませんでした。ChatGPTの回答完了通知一覧は再取得後に更新されます。</p>}
+      {notificationError && notificationStatus === 'ready' && <p className="codex-bridge-error" role="alert">{notificationError}</p>}
+      {notificationStatus === 'loading' && <p className="codex-bridge-note" role="status">通知snapshotを取得しています。</p>}
+      {chatgptNotifications.length > 0 && <ul className="codex-bridge-event-list" aria-label="ChatGPT回答完了通知一覧">
+        {chatgptNotifications.map((notification) => notification.source === 'chatgpt' && <li className="codex-bridge-event-item" key={notification.notificationId}>
+          <strong>ChatGPT · {notification.title}</strong>
+          <small>完了: {dateLabel(notification.completedAt)}</small>
+          <small>{notification.acknowledgedAt ? 'ユーザー確認済み' : '未確認の回答完了通知'}</small>
+        </li>)}
+      </ul>}
       {events.length === 0 && <p className="codex-bridge-empty">
-        {listAvailable ? '通知イベントはありません。' : '通知件数は未取得です。'}
+        {notifications.some((notification) => notification.source === 'chatgpt') ? 'Codexの終了通知イベントはありません。'
+          : notificationStatus === 'ready' ? 'Codexの終了通知イベントはありません。' : 'Codexの終了通知イベントは未取得です。'}
       </p>}
       {events.length > 0 && <ul className="codex-bridge-event-list" aria-label="監視終了イベント一覧">
         {events.map((event) => <li key={event.eventId} className="codex-bridge-event-item">
           <button type="button" className="codex-bridge-event-select" aria-pressed={event.eventId === selectedEventId}
             onClick={() => onSelectEvent(event.eventId)} disabled={!listAvailable || event.connectionId !== currentConnectionId}>
-            <strong>{eventKindLabel(event.status)} · {threadLabel(event.targetId, event.threadId)}</strong>
+            <strong>Codex · {eventKindLabel(event.status)} · {threadLabel(event.targetId, event.threadId)}</strong>
             <small>検出: {dateLabel(event.detectedAt)}</small>
             <small>{event.acknowledgedAt ? 'ユーザー確認済み' : '未確認の終了通知'}</small>
           </button>

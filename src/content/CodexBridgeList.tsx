@@ -14,19 +14,18 @@ import { CodexBridgeWatchPanel } from './CodexBridgeWatchPanel.tsx';
 import { CodexBridgeThreadListPanel, type CodexBridgeConnectionState } from './CodexBridgeThreadListPanel.tsx';
 import { reconcileCodexBridgeThreadSelection } from './codexbridge-thread-selection.ts';
 import { codexBridgeReadErrorLabel } from './codexbridge-read-error-label.ts';
-import type { ConversationPanelWatchSelection } from '../shared/conversation-panel-state-repository.ts';
 import { staleRunningThreadSummary, type RunningThreadSummary } from './codexbridge-running-summary.ts';
 import { browserCodexBridgeRunningRefreshRuntime, startCodexBridgeRunningRefresh } from './codexbridge-running-refresh.ts';
 import { isReadResponse, isRecord } from './codexbridge-list-validation.ts';
 import { fetchRunningThreadSummary } from './codexbridge-running-summary-loader.ts';
-import type { CodexBridgeWatchSummary } from './codexbridge-watch-summary.ts';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
 import { CodexBridgeTerminalRefreshCoordinator, type CodexBridgeTerminalEventSignal } from './codexbridge-terminal-refresh.ts';
 import type { CodexBridgeWatchAdditionBatch } from './codexbridge-watch-addition-observer.ts';
 import { isCodexBridgeWatchRefreshContextCurrent, type CodexBridgeWatchRefreshContext } from './codexbridge-watch-refresh-context.ts';
-import type { PanelRefreshCoordinator, PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
+import type { PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
 import { panelReadFailure, panelReadFailureFromException } from './panel-refresh-outcome.ts';
 import { ManualReadSuppression } from './codexbridge-manual-read-suppression.ts';
+import type { CodexBridgeListProps } from './codexbridge-list-props.ts';
 
 type ConnectionState = CodexBridgeConnectionState;
 
@@ -36,27 +35,19 @@ export function CodexBridgeList({
   bridgeWatchSelection = null,
   bridgeEventSelection = null,
   onSummaryChange,
-  onAcknowledgeEvents,
+  notificationSnapshot = null,
+  notificationStatus = 'loading',
+  notificationOperationBusy = false,
+  notificationError = null,
+  onAcknowledgeNotifications,
+  onClearNotifications,
   onRunningSummaryChange,
   onSelectBridgeWatch = () => {},
   onSelectBridgeEvent = () => {},
   onConnectionChange,
   currentProjectId = null,
   refreshCoordinator,
-}: Readonly<{
-  foregroundEnabled?: boolean;
-  conversationId?: string | null;
-  bridgeWatchSelection?: ConversationPanelWatchSelection | null;
-  bridgeEventSelection?: string | null;
-  onSelectBridgeWatch?: (selection: ConversationPanelWatchSelection | null) => void;
-  onSelectBridgeEvent?: (eventId: string | null) => void;
-  onConnectionChange?: (connection: Readonly<{ state: ConnectionState; targetId: string | null; targetName: string | null }>) => void;
-  currentProjectId?: string | null;
-  refreshCoordinator: PanelRefreshCoordinator;
-  onSummaryChange?: (summary: CodexBridgeWatchSummary | null) => void;
-  onAcknowledgeEvents?: (handler: (() => void) | null) => void;
-  onRunningSummaryChange?: (summary: RunningThreadSummary) => void;
-}>) {
+}: CodexBridgeListProps) {
   const [connection, setConnection] = useState<ConnectionState>('loading');
   const [connectionMessage, setConnectionMessage] = useState('対象マシンを確認しています。');
   const [targets, setTargets] = useState<readonly CodexBridgeTarget[]>([]);
@@ -490,7 +481,12 @@ export function CodexBridgeList({
         onSelectBridgeEvent={onSelectBridgeEvent}
         threadCandidates={threads}
         onSummaryChange={onSummaryChange}
-        onAcknowledgeEvents={onAcknowledgeEvents}
+        notificationSnapshot={notificationSnapshot}
+        notificationStatus={notificationStatus}
+        notificationOperationBusy={notificationOperationBusy}
+        notificationError={notificationError}
+        onAcknowledgeNotifications={onAcknowledgeNotifications}
+        onClearNotifications={onClearNotifications}
         onTerminalEvents={handleTerminalEvents}
         onWatchAdditions={handleWatchAdditions}
         refreshCoordinator={refreshCoordinator}

@@ -8,6 +8,7 @@ import { formatRunningThreadCount, type RunningThreadSummary } from './codexbrid
 import { classifyCodexBridgeThreadActivity } from './codexbridge-thread-order.ts';
 import { eventKindLabel, watchDateLabel, watchTurnStateLabel } from './codexbridge-watch-presentation.ts';
 import { watchListRetryStatusLabel } from './codexbridge-watch-list-retry.ts';
+import type { UnifiedConversationNotificationSnapshot } from '../shared/conversation-notifications-protocol.ts';
 
 type Props = Readonly<{
   compact?: boolean;
@@ -15,7 +16,11 @@ type Props = Readonly<{
   watchSummary: CodexBridgeWatchSummary | null;
   connection: Readonly<{ state: 'loading' | 'connected' | 'error'; targetId: string | null; targetName: string | null }>;
   runningSummary: RunningThreadSummary;
-  onAcknowledgeEvents?: () => void;
+  notificationSnapshot?: UnifiedConversationNotificationSnapshot | null;
+  notificationStatus?: 'loading' | 'ready' | 'error';
+  notificationOperationBusy?: boolean;
+  notificationError?: string | null;
+  onAcknowledgeNotifications?: () => void;
   expanded?: boolean;
   onToggle?: () => void;
   panelRefreshStatus?: string | null;
@@ -69,25 +74,29 @@ function WatchDetailItem({ item, summary, threads }: Readonly<{
   return <li><strong>{title}</strong><small>{watchTurnStateLabel(item, item.connectionId === summary.currentConnectionId)}</small></li>;
 }
 
-function notificationDetail(summary: CodexBridgeWatchSummary | null,
+function notificationDetail(snapshot: UnifiedConversationNotificationSnapshot | null, status: Props['notificationStatus'],
   threads: RunningThreadSummary['threads']) {
-  if (!summary || summary.status === 'loading') return <p role="status">未確認通知を取得中です。</p>;
-  if (summary.status === 'error') return <p role="alert">{summary.error || '未確認通知を取得できませんでした。'}</p>;
-  if (!summary.unacknowledgedGroups.length) return <p role="status">未確認通知はありません。</p>;
-  return <ul className="phase6-counter-list" aria-label="現在の会話の未確認終了通知">
-    {summary.unacknowledgedGroups.map((group) => <li key={`${group.connectionId}:${group.targetId}:${group.threadId}`}>
-      <strong>{threadName(threads, group.targetId, group.threadId)}</strong>
-      <ul className="phase6-counter-events">
-        {group.events.map((event, index) => <li key={event.eventId}>
-          通知 {index + 1}: {eventKindLabel(event.status)} · 終了 {watchDateLabel(event.detectedAt)}
-        </li>)}
-      </ul>
-    </li>)}
+  if (status === 'loading') return <p role="status">未確認通知を取得中です。</p>;
+  if (status === 'error' || !snapshot) return <p role="alert">未確認通知を取得できませんでした。</p>;
+  const unread = snapshot.notifications.filter((notification) => !notification.acknowledgedAt);
+  if (!unread.length) return <p role="status">未確認通知はありません。</p>;
+  return <ul className="phase6-counter-list" aria-label="現在の会話の未確認通知">
+    {unread.map((notification) => notification.source === 'chatgpt'
+      ? <li key={notification.notificationId}>
+        <strong>ChatGPT · {notification.title}</strong>
+        <small>完了 {watchDateLabel(notification.completedAt)}</small>
+      </li>
+      : <li key={notification.notificationId}>
+        <strong>Codex · {eventKindLabel(notification.event.status)} · {threadName(threads, notification.event.targetId, notification.event.threadId)}</strong>
+        <small>終了 {watchDateLabel(notification.completedAt)}</small>
+      </li>)}
   </ul>;
 }
 
 export function BridgeSummaryBar({ compact = false, conversationId, watchSummary, connection, runningSummary,
-  onAcknowledgeEvents, expanded = false, onToggle, panelRefreshStatus = null }: Props) {
+  notificationSnapshot = null, notificationStatus = 'loading', notificationOperationBusy = false,
+  notificationError = null, onAcknowledgeNotifications,
+  expanded = false, onToggle, panelRefreshStatus = null }: Props) {
   const [openCounter, setOpenCounter] = useState<string | null>(null);
   const popoverControllerRef = useRef<BridgeSummaryPopoverController | null>(null);
   if (!popoverControllerRef.current) popoverControllerRef.current = new BridgeSummaryPopoverController(setOpenCounter);
@@ -101,11 +110,11 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
       : targetName ? `接続中（${targetName}）` : '接続中（対象なし）';
   const currentSummary = conversationId && watchSummary?.conversationId === conversationId ? watchSummary : null;
   const watchingCount = currentSummary?.status === 'ready' ? currentSummary.watchingCount ?? '—' : '—';
-  const notificationCount = currentSummary?.status === 'ready' ? currentSummary.unacknowledgedThreadCount ?? '—' : '—';
-  const notificationDisabled = !currentSummary || currentSummary.status !== 'ready'
-    || currentSummary.unacknowledgedThreadCount === null || currentSummary.unacknowledgedThreadCount === 0
-    || currentSummary.operationBusy || !onAcknowledgeEvents;
-  const notificationDescription = 'クリックすると、現在の会話の未確認終了イベントを確認済みにします。通知履歴・監視登録・最終回答は保持されます。';
+  const currentNotifications = notificationSnapshot?.conversationId === conversationId ? notificationSnapshot : null;
+  const notificationCount = notificationStatus === 'ready' && currentNotifications ? currentNotifications.unreadCount : '—';
+  const notificationDisabled = notificationStatus !== 'ready' || !currentNotifications || currentNotifications.unreadCount === 0
+    || notificationOperationBusy || !onAcknowledgeNotifications;
+  const notificationDescription = 'クリックすると、現在の会話のChatGPT回答とCodex通知の未確認snapshotを確認済みにします。履歴は保持されます。';
   const watchRetryStatus = currentSummary?.status === 'error'
     ? watchListRetryStatusLabel(currentSummary.retryStatus, currentSummary.retryRemainingSeconds) : null;
   const runningKey = `${connection.targetId ?? 'none'}:${runningSummary.targetId ?? 'none'}`;
@@ -137,13 +146,13 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
           {watchDetail(currentSummary, runningSummary.threads)}
         </BridgeSummaryCounter>
         <BridgeSummaryCounter key={`notification:${watchKey}`} label="通知" value={notificationCount} description={notificationDescription}
-          onActivate={onAcknowledgeEvents} disabled={notificationDisabled} open={openCounter === 'notification'}
+          onActivate={onAcknowledgeNotifications} disabled={notificationDisabled} open={openCounter === 'notification'}
           onFocus={() => popoverController.focus('notification')}
           onBlur={(focusInsidePopover) => popoverController.blur('notification', focusInsidePopover)}
           onPointerEnter={() => popoverController.pointerEnter('notification')}
           onPointerLeave={() => popoverController.pointerLeave('notification')}
           onRequestClose={() => popoverController.close('notification')}>
-          {notificationDetail(currentSummary, runningSummary.threads)}
+          {notificationDetail(currentNotifications, notificationStatus, runningSummary.threads)}
         </BridgeSummaryCounter>
       </div>
       {!compact && onToggle && (
@@ -154,13 +163,15 @@ export function BridgeSummaryBar({ compact = false, conversationId, watchSummary
       )}
       {!compact && <p className="phase6-bridge-note" role="note">
         {!conversationId ? '会話ID確認後に監視・通知件数を表示します。'
-          : currentSummary?.status === 'ready' ? '監視中・通知は現在の会話の件数です。実行中は選択対象のBridge結果です。'
+          : currentSummary?.status === 'ready' && notificationStatus === 'ready' ? '監視中・通知は現在の会話の件数です。実行中は選択対象のBridge結果です。'
             : currentSummary?.status === 'error' ? '会話別の監視・通知件数を取得できません。'
-              : '会話別の監視・通知件数を確認しています。'}
+              : notificationStatus === 'error' ? '会話別の通知件数を取得できません。'
+                : '会話別の監視・通知件数を確認しています。'}
       </p>}
       {compact && watchRetryStatus && <p className="phase6-bridge-note" role="status">監視一覧: {watchRetryStatus}</p>}
       {compact && panelRefreshStatus && <p className="phase6-bridge-note" role="status">{panelRefreshStatus}</p>}
-      {currentSummary?.error && <p className="phase6-bridge-ack-error" role="alert">{currentSummary.error}</p>}
+      {(currentSummary?.error || notificationError || (notificationStatus === 'error' && conversationId))
+        && <p className="phase6-bridge-ack-error" role="alert">{notificationError || currentSummary?.error || '通知snapshotを取得できませんでした。'}</p>}
     </section>
   );
 }

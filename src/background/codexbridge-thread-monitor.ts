@@ -45,6 +45,9 @@ import {
   type CodexBridgeTerminalEventSavedHandler,
 } from './thread-monitor.ts';
 import type { CodexBridgeThreadMonitorStorage } from './thread-monitor-storage.ts';
+import { isConversationNotificationsMessage, type ConversationNotificationsMessage } from '../shared/conversation-notifications-protocol.ts';
+import { ChatGPTCompletionNotificationStore } from './conversation-notifications.ts';
+import { handleConversationNotificationsMessage, type ConversationNotificationsHandlerResponse } from './conversation-notifications-handler.ts';
 import type { SenderVerificationDiagnosticRecorder } from './sender-verification-diagnostics.ts';
 import { trustedConversation, type CodexBridgeSenderLike as SenderLike,
   type CurrentDocumentConversationVerifier } from './sender-verification-identity.ts';
@@ -71,6 +74,7 @@ export type CodexBridgeThreadMonitorHandlerOptions = Readonly<{
       'claimOwner' | 'registerCompletedAnswerWithDiagnostics' | 'acceptCompletionJob' | 'getCompletionJobStatus'>>;
   senderVerificationDiagnostics?: SenderVerificationDiagnosticRecorder;
   verifyCurrentDocument?: CurrentDocumentConversationVerifier;
+  conversationNotifications?: ChatGPTCompletionNotificationStore;
 }>;
 
 type OwnerIdentityTabs = Readonly<{
@@ -144,8 +148,9 @@ function matchesTargetThread(targetId: string, threadId: string): boolean {
   return separator < 0 || threadId.slice(0, separator) === targetId;
 }
 
-function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBridgeAutoWatchMessage {
+function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBridgeAutoWatchMessage | ConversationNotificationsMessage {
   if (!isRecord(value) || typeof value.type !== 'string') return false;
+  if (isConversationNotificationsMessage(value)) return true;
   const keys = Object.keys(value);
   if ((value.type === CODEX_BRIDGE_AUTO_WATCH_GET || value.type === CODEX_BRIDGE_AUTO_WATCH_SET)
     && keys.includes('targetId') && keys.includes('conversationId') && isCodexBridgeWatchIdentifier(value.targetId)
@@ -257,6 +262,7 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
     | CodexBridgeWatchResponse<Readonly<{ marked: boolean }>>
     | CodexBridgeWatchResponse<Readonly<{ acknowledged: boolean }>>
     | CodexBridgeWatchResponse<Readonly<{ cleared: boolean }>>
+    | ConversationNotificationsHandlerResponse
     | null
   > => {
     if (!isMessage(message)) return { ok: false, reason: 'invalid-request' };
@@ -270,6 +276,10 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
         : undefined);
     if (!identity) return { ok: false, reason: 'sender-unverified' };
     try {
+      if (isConversationNotificationsMessage(message)) {
+        return handleConversationNotificationsMessage(message, identity.conversationId,
+          options.monitor as Parameters<typeof handleConversationNotificationsMessage>[2], options.conversationNotifications);
+      }
       if (message.type === CODEX_BRIDGE_AUTO_WATCH_GET) {
         if (!options.autoRegistration) return { ok: false, reason: 'storage-error' };
         return { ok: true, data: await options.autoRegistration.getStatus(message.targetId, identity.conversationId, identity.tabId) };
@@ -455,8 +465,10 @@ export function createDefaultCodexBridgeThreadMonitor(
     ownerLeases,
     onOwnerClaim,
   );
+  const conversationNotifications = new ChatGPTCompletionNotificationStore(chrome.storage.local);
   const handleMessage = createCodexBridgeThreadMonitorMessageHandler({
     extensionId, monitor, resolveAccess, loadOwnerMute, autoRegistration, senderVerificationDiagnostics,
+    conversationNotifications,
     verifyCurrentDocument: async (tabId, conversationId, documentId) => {
       const identity = await readOwnerTabIdentity(chrome.tabs, tabId, 1_000, documentId);
       return identity.kind === 'identity' && identity.conversationId === conversationId;

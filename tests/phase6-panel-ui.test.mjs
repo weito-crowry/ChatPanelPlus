@@ -58,12 +58,14 @@ test('A/B/Cカードは既存のowner・ACK・最終回答契約を保つ', asyn
   assert.match(list, /connection !== 'connected' \|\| !targetId/);
   assert.match(watchBody, /phase6-card-b/);
   assert.match(notifications, /phase6-card-c/);
-  assert.match(await read('../src/content/useCodexBridgeEventAcknowledger.ts'), /CODEX_BRIDGE_WATCH_ACK_EVENTS/);
+  assert.match(watch, /onAcknowledgeNotifications/);
+  assert.match(watchBody, /notificationSnapshot=\{model\.notificationSnapshot\}/);
+  assert.match(notifications, /onAcknowledge\(notificationSnapshot\)/);
   assert.match(watch, /CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER/);
   assert.match(watch, /event\.ownerConversationId !== currentConversationId/);
   assert.match(watchBody, /選択threadの監視を開始/);
   assert.match(watchBody, /選択threadの監視を解除/);
-  assert.match(notifications, /未確認の終了通知を確認/);
+  assert.match(notifications, /未確認通知を確認/);
   assert.match(notifications, /ChatGPT入力欄へ挿入/);
 });
 
