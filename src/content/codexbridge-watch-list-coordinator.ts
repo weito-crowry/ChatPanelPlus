@@ -30,6 +30,7 @@ export class WatchListRequestCoordinator {
   private active: WatchListRequestToken | null = null;
   private pendingStorageRefresh = false;
   private pendingManualFollowup: ManualFollowup | null = null;
+  private pendingActionFollowup: ManualFollowup | null = null;
   private readonly idleWaiters = new Set<IdleWaiter>();
   private retryAttempt = 0;
   private nextRetryAt: number | null = null;
@@ -49,6 +50,9 @@ export class WatchListRequestCoordinator {
     const manualFollowup = this.pendingManualFollowup;
     this.pendingManualFollowup = null;
     manualFollowup?.cancel();
+    const actionFollowup = this.pendingActionFollowup;
+    this.pendingActionFollowup = null;
+    actionFollowup?.cancel();
     this.resolveIdleWaiters(false);
     this.retryAttempt = 0;
     this.nextRetryAt = null;
@@ -60,6 +64,10 @@ export class WatchListRequestCoordinator {
     this.setRoute(routeId, routeGeneration);
     if (this.pendingManualFollowup && kind !== 'manual') {
       if (kind === 'storage' || kind === 'action') this.pendingStorageRefresh = true;
+      return null;
+    }
+    if (this.pendingActionFollowup && kind !== 'action') {
+      if (kind === 'storage') this.pendingStorageRefresh = true;
       return null;
     }
     if (this.terminalFailure && AUTO_REQUESTS.has(kind)) return null;
@@ -89,6 +97,7 @@ export class WatchListRequestCoordinator {
       if (kind === 'storage' || kind === 'action') this.pendingStorageRefresh = true;
       return null;
     }
+    if (kind === 'action') this.pendingStorageRefresh = false;
     const token = Object.freeze({ generation: ++this.generation, routeId, routeGeneration, kind: requestKind });
     this.active = token;
     return token;
@@ -150,8 +159,44 @@ export class WatchListRequestCoordinator {
     return promise;
   }
 
+  runActionFollowup<T>(routeId: string, routeGeneration: number, run: () => Promise<T | null>,
+    isCurrent: () => boolean = () => true): Promise<T | null> {
+    this.setRoute(routeId, routeGeneration);
+    if (!this.isRouteCurrent(routeId, routeGeneration) || !isCurrent()) return Promise.resolve(null);
+    if (this.pendingActionFollowup) return this.pendingActionFollowup.promise as Promise<T | null>;
+
+    let cancel!: () => void;
+    const cancelled = new Promise<null>((resolve) => { cancel = () => resolve(null); });
+    const operation = Promise.resolve().then(async () => {
+      while (this.isRouteCurrent(routeId, routeGeneration) && isCurrent()) {
+        if (this.active) {
+          const current = await this.waitForIdle(routeId, routeGeneration);
+          if (!current || !isCurrent()) return null;
+          continue;
+        }
+        const manualFollowup = this.pendingManualFollowup;
+        if (manualFollowup) {
+          await manualFollowup.promise;
+          continue;
+        }
+        break;
+      }
+      if (!this.isRouteCurrent(routeId, routeGeneration) || !isCurrent()) return null;
+      return run();
+    }).then((result) => result);
+    const promise = Promise.race([operation, cancelled]);
+    const pending: ManualFollowup = { promise, cancel };
+    this.pendingActionFollowup = pending;
+    void promise.then(() => {
+      if (this.pendingActionFollowup === pending) this.pendingActionFollowup = null;
+    }, () => {
+      if (this.pendingActionFollowup === pending) this.pendingActionFollowup = null;
+    });
+    return promise;
+  }
+
   takePendingStorageRefresh(): boolean {
-    if (this.pendingManualFollowup) return false;
+    if (this.pendingManualFollowup || this.pendingActionFollowup) return false;
     if (!this.pendingStorageRefresh || this.active !== null || this.nextRetryAt !== null || this.terminalFailure) return false;
     this.pendingStorageRefresh = false;
     return true;
@@ -188,6 +233,15 @@ export async function runManualWatchListFollowup<T>(coordinator: WatchListReques
   routeId: string, routeGeneration: number, run: () => Promise<T | null>, onComplete: () => void,
   isCurrent: () => boolean = () => true): Promise<T | null> {
   const result = await coordinator.runManualFollowup(routeId, routeGeneration, run, isCurrent);
+  if (!coordinator.isRouteCurrent(routeId, routeGeneration) || !isCurrent()) return null;
+  onComplete();
+  return result;
+}
+
+export async function runActionWatchListFollowup<T>(coordinator: WatchListRequestCoordinator,
+  routeId: string, routeGeneration: number, run: () => Promise<T | null>, onComplete: () => void,
+  isCurrent: () => boolean = () => true): Promise<T | null> {
+  const result = await coordinator.runActionFollowup(routeId, routeGeneration, run, isCurrent);
   if (!coordinator.isRouteCurrent(routeId, routeGeneration) || !isCurrent()) return null;
   onComplete();
   return result;

@@ -99,9 +99,10 @@ test('ACK snapshots visible IDs and uses bounded serial batches with a partial-f
   ]);
   assert.match(source, /useCodexBridgeEventAcknowledger\(/);
   assert.match(acknowledger, /controller\.current\.acknowledge\(/);
+  assert.match(acknowledger, /codexBridgeEventAckNotificationError\(result, refreshed\)/);
   assert.match(controller, /acknowledgeCodexBridgeEventIds\(snapshot/);
-  assert.match(acknowledger, /confirmedCount/);
-  assert.match(acknowledger, /未確認分は再試行できます/);
+  assert.match(controller, /confirmedCount/);
+  assert.match(controller, /未確認分は再試行できます/);
 });
 
 test('watch and event selection are conversation-owned persisted props and only owner items can select', async () => {

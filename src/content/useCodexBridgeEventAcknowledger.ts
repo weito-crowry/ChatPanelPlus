@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { CODEX_BRIDGE_WATCH_ACK_EVENTS, type CodexBridgeTerminalEvent } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { conversationIdFromPath } from '../shared/conversation-route.ts';
-import { CodexBridgeEventAcknowledger, type CodexBridgeEventAckOwner } from './codexbridge-event-ack.ts';
+import { codexBridgeEventAckNotificationError, CodexBridgeEventAcknowledger,
+  type CodexBridgeEventAckOwner } from './codexbridge-event-ack.ts';
 
 type Options = Readonly<{
   events: readonly CodexBridgeTerminalEvent[];
@@ -49,13 +50,8 @@ export function useCodexBridgeEventAcknowledger(options: Options): () => Promise
       if (result.status === 'empty' || result.status === 'busy' || result.status === 'cancelled' || !isCurrent()) return;
       const refreshed = await refreshList();
       if (!isCurrent()) return;
-      if (!refreshed) {
-        setNotificationError(`通知確認 ${result.confirmedCount}/${result.totalCount} 件。最新一覧を再取得できず、未確認件数は未取得です。`);
-      } else if (result.status === 'failed') {
-        setNotificationError(`通知確認に失敗しました（${result.confirmedCount}/${result.totalCount}件）。正規一覧へ同期済みです。未確認分は再試行できます。`);
-      } else if (result.status === 'partial') {
-        setNotificationError(`通知確認が一部失敗しました（${result.confirmedCount}/${result.totalCount}件）。上部の件数は最新一覧へ同期済みです。未確認分は再試行できます。`);
-      }
+      const notificationError = codexBridgeEventAckNotificationError(result, refreshed);
+      if (notificationError) setNotificationError(notificationError);
     } finally {
       setBusyKey((current) => current === 'acknowledge' ? '' : current);
     }
