@@ -12,6 +12,9 @@ export type CodexBridgeSenderLike = Readonly<{
   tab?: { id?: number; url?: string };
 }>;
 
+export type CurrentDocumentConversationVerifier = (tabId: number, conversationId: string,
+  documentId: string) => Promise<boolean>;
+
 function pageOrigin(value: string | undefined): string | null {
   if (!value) return null;
   try {
@@ -30,10 +33,12 @@ function diagnosticOriginState(value: string | undefined): SenderVerificationOri
   catch { return 'invalid'; }
 }
 
-export function trustedConversation(sender: CodexBridgeSenderLike, extensionId: string,
-  requestedConversationId?: string,
-  diagnostic?: Readonly<{ recorder: SenderVerificationDiagnosticRecorder; expectedConversationId?: string }>):
-  { tabId: number; conversationId: string } | null {
+export async function trustedConversation(sender: CodexBridgeSenderLike, extensionId: string,
+  requestedConversationId: string | undefined,
+  verifyCurrentDocument?: CurrentDocumentConversationVerifier,
+  diagnostic?: Readonly<{ recorder: SenderVerificationDiagnosticRecorder; expectedConversationId?: string;
+    kind?: 'watch-list' | 'conversation-audio-mute' }>):
+  Promise<{ tabId: number; conversationId: string } | null> {
   const failedConditions: string[] = [];
   const tabId = sender.tab?.id;
   const tabIdValid = Number.isSafeInteger(tabId) && (tabId ?? -1) >= 0;
@@ -57,21 +62,38 @@ export function trustedConversation(sender: CodexBridgeSenderLike, extensionId: 
       if (isConversationId(route)) tabConversationId = route;
     }
   } catch { /* Invalid URLs are represented by route/origin states below. */ }
-  if (!senderConversationId) failedConditions.push('sender-route-invalid');
   if (!tabConversationId) failedConditions.push('tab-route-invalid');
-  if (senderConversationId && tabConversationId && senderConversationId !== tabConversationId) {
-    failedConditions.push('sender-tab-route-mismatch');
+  if (!isConversationId(requestedConversationId)) failedConditions.push('requested-route-invalid');
+  if (isConversationId(requestedConversationId) && tabConversationId !== requestedConversationId) {
+    failedConditions.push('requested-tab-route-mismatch');
   }
-  if (requestedConversationId !== undefined && requestedConversationId !== senderConversationId) {
-    failedConditions.push('requested-route-mismatch');
+  let documentCheck: 'not-needed' | 'confirmed' | 'rejected' | 'unavailable' = 'not-needed';
+  if (senderConversationId !== requestedConversationId) {
+    if (!tabIdValid || !isConversationId(requestedConversationId) || tabConversationId !== requestedConversationId) {
+      failedConditions.push('sender-tab-route-mismatch');
+    } else if (failedConditions.length > 0) {
+      documentCheck = 'not-needed';
+    } else if (!sender.documentId || !verifyCurrentDocument) {
+      documentCheck = 'unavailable';
+      failedConditions.push('sender-route-document-unverifiable');
+    } else {
+      try {
+        const verified = await verifyCurrentDocument(tabId as number, requestedConversationId, sender.documentId);
+        documentCheck = verified ? 'confirmed' : 'rejected';
+        if (!verified) failedConditions.push('sender-route-document-mismatch');
+      } catch {
+        documentCheck = 'unavailable';
+        failedConditions.push('sender-route-document-unverifiable');
+      }
+    }
   }
-  const identity = failedConditions.length === 0 && tabIdValid && senderConversationId
-    ? { tabId: tabId as number, conversationId: senderConversationId } : null;
+  const baseValid = failedConditions.length === 0 && tabIdValid && isConversationId(requestedConversationId);
+  const identity = baseValid ? { tabId: tabId as number, conversationId: requestedConversationId } : null;
   diagnostic?.recorder.record({
-    kind: 'watch-list', sender, extensionIdMatched: sender.id === extensionId, tabIdValid,
+    kind: diagnostic?.kind ?? 'watch-list', sender, extensionIdMatched: sender.id === extensionId, tabIdValid,
     frameIdIsTop: sender.frameId === 0, senderUrlOrigin: diagnosticOriginState(sender.url),
-    tabUrlOrigin: diagnosticOriginState(sender.tab?.url), expectedConversationId: diagnostic.expectedConversationId,
-    senderConversationId, tabConversationId, accepted: identity !== null, failedConditions,
+    tabUrlOrigin: diagnosticOriginState(sender.tab?.url), expectedConversationId: diagnostic?.expectedConversationId,
+    senderConversationId, tabConversationId, documentCheck, accepted: identity !== null, failedConditions,
   });
   return identity;
 }

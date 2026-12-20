@@ -1,4 +1,4 @@
-import { conversationIdFromPath, isConversationId } from '../shared/conversation-route.ts';
+import { isConversationId } from '../shared/conversation-route.ts';
 import {
   conversationAudioMuteRequestType,
   GET_CONVERSATION_AUDIO_MUTE,
@@ -6,10 +6,10 @@ import {
   validateConversationAudioMuteValue,
   type ConversationAudioMuteValue,
 } from '../shared/conversation-audio-mute-protocol.ts';
-import type { SenderVerificationDiagnosticRecorder, SenderVerificationOriginState } from './sender-verification-diagnostics.ts';
+import type { SenderVerificationDiagnosticRecorder } from './sender-verification-diagnostics.ts';
+import { trustedConversation, type CurrentDocumentConversationVerifier } from './sender-verification-identity.ts';
 
 export const CONVERSATION_AUDIO_MUTE_SESSION_KEY_PREFIX = 'chatPanelPlus.answerCompletionMute.session.v1:';
-const CHATGPT_ORIGIN = 'https://chatgpt.com';
 
 export interface ConversationAudioMuteSessionLike {
   get(keys: string | string[] | null): Promise<Record<string, unknown>>;
@@ -33,63 +33,6 @@ interface ReadResult {
 }
 
 interface ErrorResult { readonly ok: false; readonly reason: 'invalid-data' | 'storage-error' | 'sender-unverified' }
-
-function diagnosticOriginState(value: string | undefined): SenderVerificationOriginState {
-  if (!value) return 'missing';
-  try { return new URL(value).origin === CHATGPT_ORIGIN ? 'trusted' : 'other'; }
-  catch { return 'invalid'; }
-}
-
-function trustedIdentity(sender: ConversationAudioMuteSenderLike, extensionId: string, requestedId: unknown,
-  diagnostics?: SenderVerificationDiagnosticRecorder): { tabId: number; conversationId: string } | null {
-  const tabId = sender.tab?.id;
-  const failedConditions: string[] = [];
-  const tabIdValid = Number.isSafeInteger(tabId) && (tabId ?? -1) >= 0;
-  if (sender.id !== extensionId) failedConditions.push('extension-id-mismatch');
-  if (sender.frameId !== 0) failedConditions.push('frame-not-top');
-  if (!tabIdValid) failedConditions.push('tab-id-missing-or-invalid');
-  const validRequestedId = isConversationId(requestedId);
-  if (!validRequestedId) failedConditions.push('requested-route-invalid');
-  if (!sender.url) failedConditions.push('sender-url-missing');
-  if (!sender.tab?.url) failedConditions.push('tab-url-missing');
-  let senderConversationId: string | undefined;
-  let tabConversationId: string | undefined;
-  try {
-    if (sender.url) {
-      const frameUrl = new URL(sender.url);
-      if (frameUrl.origin === CHATGPT_ORIGIN) {
-        const route = conversationIdFromPath(frameUrl.pathname);
-        if (isConversationId(route)) senderConversationId = route;
-      } else failedConditions.push('sender-url-origin-invalid');
-    }
-    if (sender.tab?.url) {
-      const tabUrl = new URL(sender.tab.url);
-      if (tabUrl.origin === CHATGPT_ORIGIN) {
-        const route = conversationIdFromPath(tabUrl.pathname);
-        if (isConversationId(route)) tabConversationId = route;
-      } else failedConditions.push('tab-url-origin-invalid');
-    }
-  } catch { failedConditions.push('url-parse-failed'); }
-  if (sender.url && !senderConversationId && diagnosticOriginState(sender.url) === 'trusted') {
-    failedConditions.push('sender-route-invalid');
-  }
-  if (sender.tab?.url && !tabConversationId && diagnosticOriginState(sender.tab.url) === 'trusted') {
-    failedConditions.push('tab-route-invalid');
-  }
-  if (sender.origin !== undefined && sender.origin !== CHATGPT_ORIGIN) failedConditions.push('sender-origin-mismatch');
-  if (validRequestedId && senderConversationId !== requestedId) failedConditions.push('requested-sender-route-mismatch');
-  if (validRequestedId && tabConversationId !== requestedId) failedConditions.push('requested-tab-route-mismatch');
-  const identity = failedConditions.length === 0 && tabIdValid && validRequestedId
-    ? { tabId: tabId!, conversationId: requestedId } : null;
-  diagnostics?.record({
-    kind: 'conversation-audio-mute', sender, extensionIdMatched: sender.id === extensionId, tabIdValid,
-    frameIdIsTop: sender.frameId === 0, senderUrlOrigin: diagnosticOriginState(sender.url),
-    tabUrlOrigin: diagnosticOriginState(sender.tab?.url),
-    expectedConversationId: typeof requestedId === 'string' ? requestedId : undefined,
-    senderConversationId, tabConversationId, accepted: identity !== null, failedConditions,
-  });
-  return identity;
-}
 
 function sessionKey(tabId: number, conversationId: string): string {
   return `${CONVERSATION_AUDIO_MUTE_SESSION_KEY_PREFIX}${tabId}.${conversationId}`;
@@ -193,12 +136,15 @@ export function createConversationAudioMuteMessageHandler(
   extensionId: string,
   onUpdated?: (tabId: number, conversationId: string, value: ConversationAudioMuteValue) => Promise<void>,
   diagnostics?: SenderVerificationDiagnosticRecorder,
+  verifyCurrentDocument?: CurrentDocumentConversationVerifier,
 ) {
   return async (message: unknown, sender: ConversationAudioMuteSenderLike): Promise<ReadResult | ErrorResult | null> => {
     const type = conversationAudioMuteRequestType(message);
     if (!type || typeof message !== 'object' || message === null || !('conversationId' in message)) return null;
     const request = message as Record<string, unknown>;
-    const identity = trustedIdentity(sender, extensionId, request.conversationId, diagnostics);
+    const requestedId = typeof request.conversationId === 'string' ? request.conversationId : undefined;
+    const identity = await trustedConversation(sender, extensionId, requestedId, verifyCurrentDocument,
+      diagnostics ? { recorder: diagnostics, expectedConversationId: requestedId, kind: 'conversation-audio-mute' } : undefined);
     if (!identity) return { ok: false, reason: 'sender-unverified' };
     if (type === GET_CONVERSATION_AUDIO_MUTE) return store.load(identity.tabId, identity.conversationId);
     if (type !== SET_CONVERSATION_AUDIO_MUTE || typeof request.muted !== 'boolean') return null;

@@ -111,7 +111,7 @@ const trustedSender = {
 
 test('cache hit serves exact message while Bridge is offline without attempting a status read', async () => {
   const h = makeHandler({ cached: 'cached terminal 🙂', readStatus: true, statusFailure: true });
-  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: h.event.eventId }, trustedSender), {
+  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: h.event.eventId, conversationId }, trustedSender), {
     ok: true, data: { status: 'retrieved', text: 'cached terminal 🙂', completeness: 'confirmed' },
   });
   assert.equal(h.counts.statusReads, 0);
@@ -121,7 +121,7 @@ test('cache hit serves exact message while Bridge is offline without attempting 
 
 test('cache miss re-fetches status, verifies the same Workflow and Run, returns latest message and repopulates cache', async () => {
   const h = makeHandler({ readStatus: true });
-  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: h.event.eventId }, trustedSender), {
+  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: h.event.eventId, conversationId }, trustedSender), {
     ok: true, data: { status: 'retrieved', text: 'Recovered after restart 🙂', completeness: 'confirmed' },
   });
   assert.equal(h.counts.statusReads, 1);
@@ -132,7 +132,7 @@ test('cache miss re-fetches status, verifies the same Workflow and Run, returns 
 
 test('cache miss preserves the existing Bridge transport failure result without touching the event', async () => {
   const h = makeHandler({ readStatus: true, statusFailure: true });
-  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: h.event.eventId }, trustedSender), {
+  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: h.event.eventId, conversationId }, trustedSender), {
     ok: true, data: { status: 'failed', reason: 'disconnected' },
   });
   assert.equal(h.counts.statusReads, 1);
@@ -144,18 +144,19 @@ test('cache miss rejects an event or owner identity mismatch and changed connect
   const wrongRun = terminalStatus();
   const currentExecution = { ...wrongRun.currentExecution!, runId: 'run-abcdef0123456789abcdef0123456789' };
   const mismatch = makeHandler({ readStatus: true, status: { ...wrongRun, currentExecution } });
-  assert.deepEqual(await mismatch.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: mismatch.event.eventId }, trustedSender), {
+  assert.deepEqual(await mismatch.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: mismatch.event.eventId, conversationId }, trustedSender), {
     ok: true, data: { status: 'failed', reason: 'protocol-error' },
   });
   assert.equal(mismatch.counts.cacheSaves, 0);
 
   const changed = makeHandler({ cached: 'must not disclose', connectionId: 'connection-B' });
-  assert.deepEqual(await changed.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: changed.event.eventId }, trustedSender), {
+  assert.deepEqual(await changed.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: changed.event.eventId, conversationId }, trustedSender), {
     ok: true, data: { status: 'failed', reason: 'connection-changed' },
   });
   const otherOwner = { ...trustedSender, url: 'https://chatgpt.com/c/other', tab: { id: 8, url: 'https://chatgpt.com/c/other' } };
   const ownerBound = makeHandler({ cached: 'must not disclose' });
-  assert.deepEqual(await ownerBound.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: ownerBound.event.eventId }, otherOwner), {
+  assert.deepEqual(await ownerBound.handle({ type: CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER, eventId: ownerBound.event.eventId,
+    conversationId: 'other' }, otherOwner), {
     ok: true, data: { status: 'failed', reason: 'event-not-found' },
   });
   assert.equal(ownerBound.counts.statusReads, 0);
@@ -163,11 +164,12 @@ test('cache miss rejects an event or owner identity mismatch and changed connect
 
 test('a stale persisted message cannot be marked reflected by a different owner', async () => {
   const h = makeHandler({ cached: 'answer' });
-  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId: h.event.eventId }, trustedSender), {
+  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId: h.event.eventId, conversationId }, trustedSender), {
     ok: true, data: { marked: true },
   });
   const otherOwner = { ...trustedSender, url: 'https://chatgpt.com/c/other', tab: { id: 8, url: 'https://chatgpt.com/c/other' } };
-  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId: h.event.eventId }, otherOwner), {
+  assert.deepEqual(await h.handle({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId: h.event.eventId,
+    conversationId: 'other' }, otherOwner), {
     ok: true, data: { marked: false },
   });
   assert.equal(h.counts.reflectedMarks, 1);

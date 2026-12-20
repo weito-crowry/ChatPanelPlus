@@ -119,10 +119,11 @@ test('既定出力は既存Content Script再生を選び、Offscreenを起動し
   const handler = createOutputDevicePlaybackMessageHandler({
     loadOutputDevice: async () => ({ ok: true, selection: defaultSelection }),
     loadAssets: async () => ({ ok: true, assets: [] }),
+    loadConversationMute: async () => ({ ok: true, muted: false }),
     playOffscreen: async () => { offscreenCalls += 1; return successfulPlayback(); },
   });
-  assert.deepEqual(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50 }, {
-    id: 'extension-id', tab: { url: 'https://chatgpt.com/c/abc' },
+  assert.deepEqual(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, conversationId: 'abc', soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50 }, {
+    id: 'extension-id', frameId: 0, url: 'https://chatgpt.com/c/abc', tab: { id: 7, url: 'https://chatgpt.com/c/abc' },
   }, 'extension-id'), { ok: true, route: 'default' });
   assert.equal(offscreenCalls, 0);
 });
@@ -140,7 +141,7 @@ test('会話別mute済みの回答完了音は既定・Offscreenどちらの経�
     type: ANSWER_COMPLETION_SOUND_ROUTE, conversationId: 'conversation-A', soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50,
   }, {
     id: 'extension-id', url: 'https://chatgpt.com/c/conversation-A', frameId: 0,
-    tab: { url: 'https://chatgpt.com/c/conversation-A' },
+    tab: { id: 7, url: 'https://chatgpt.com/c/conversation-A' },
   }, 'extension-id'), { ok: true, route: 'skipped', reason: 'muted' });
   assert.equal(deviceLoads, 0);
   assert.equal(offscreenCalls, 0);
@@ -162,7 +163,7 @@ test('Offscreenの遅延assetロード中にmuteがONになれば再生直前に
     soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50,
   }, {
     id: 'extension-id', url: 'https://chatgpt.com/c/conversation-A', frameId: 0,
-    tab: { url: 'https://chatgpt.com/c/conversation-A' },
+    tab: { id: 7, url: 'https://chatgpt.com/c/conversation-A' },
   }, 'extension-id');
   await new Promise((resolve) => setTimeout(resolve, 0));
   releaseAssets({ ok: true, assets: [] });
@@ -205,13 +206,17 @@ test('指定出力の試聴と回答完了音は同じOffscreen経路を使う',
   const handler = createOutputDevicePlaybackMessageHandler({
     loadOutputDevice: async () => ({ ok: true, selection: selection(storedDevice) }),
     loadAssets: async () => ({ ok: true, assets: [storedAsset] }),
+    loadConversationMute: async () => ({ ok: true, muted: false }),
     playOffscreen: async (request) => { sent.push(request); return successfulPlayback(request.deviceIds.length); },
   });
-  for (const type of [ANSWER_COMPLETION_SOUND_ROUTE, ANSWER_COMPLETION_SOUND_PREVIEW]) {
-    assert.deepEqual(await handler({ type, soundId: storedAsset.id, volumePercent: 73 }, {
-      id: 'extension-id', url: 'chrome-extension://extension-id/index.html', tab: { url: 'https://chatgpt.com/' },
-    }, 'extension-id'), { ok: true, route: 'device', playback: successfulPlayback(1) });
-  }
+  assert.deepEqual(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, conversationId: 'conversation-A',
+    soundId: storedAsset.id, volumePercent: 73 }, {
+    id: 'extension-id', frameId: 0, url: 'https://chatgpt.com/c/conversation-A',
+    tab: { id: 7, url: 'https://chatgpt.com/c/conversation-A' },
+  }, 'extension-id'), { ok: true, route: 'device', playback: successfulPlayback(1) });
+  assert.deepEqual(await handler({ type: ANSWER_COMPLETION_SOUND_PREVIEW, soundId: storedAsset.id, volumePercent: 73 }, {
+    id: 'extension-id', url: 'chrome-extension://extension-id/index.html', tab: { url: 'https://chatgpt.com/' },
+  }, 'extension-id'), { ok: true, route: 'device', playback: successfulPlayback(1) });
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[0], {
     type: 'CPP_OFFSCREEN_PLAY_ANSWER_COMPLETION_SOUND', deviceIds: [storedDevice.deviceId],
@@ -225,10 +230,11 @@ test('指定先でのsetSinkId失敗はエラーとして返し、既定出力�
   const handler = createOutputDevicePlaybackMessageHandler({
     loadOutputDevice: async () => ({ ok: true, selection: selection({ deviceId: 'removed-device-64', label: '切断済み' }) }),
     loadAssets: async () => ({ ok: true, assets: [] }),
+    loadConversationMute: async () => ({ ok: true, muted: false }),
     playOffscreen: async () => { offscreenCalls += 1; return failedPlayback('device-unavailable'); },
   });
-  assert.deepEqual(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50 }, {
-    id: 'extension-id', tab: { url: 'https://chatgpt.com/c/abc' },
+  assert.deepEqual(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, conversationId: 'abc', soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50 }, {
+    id: 'extension-id', frameId: 0, url: 'https://chatgpt.com/c/abc', tab: { id: 7, url: 'https://chatgpt.com/c/abc' },
   }, 'extension-id'), { ok: false, reason: 'device-unavailable', playback: failedPlayback('device-unavailable') });
   assert.equal(offscreenCalls, 1);
 });
@@ -240,10 +246,10 @@ test('外部ページや不正な再生指定は処理しない', async () => {
     loadAssets: async () => ({ ok: true, assets: [] }),
     playOffscreen: async () => { offscreenCalls += 1; return successfulPlayback(); },
   });
-  assert.equal(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50 }, {
+  assert.equal(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, conversationId: 'abc', soundId: DEFAULT_COMPLETION_SOUND_ID, volumePercent: 50 }, {
     id: 'other-extension', tab: { url: 'https://chatgpt.com/' },
   }, 'extension-id'), undefined);
-  assert.equal(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, soundId: 'https://evil.invalid', volumePercent: 50 }, {
+  assert.equal(await handler({ type: ANSWER_COMPLETION_SOUND_ROUTE, conversationId: 'abc', soundId: 'https://evil.invalid', volumePercent: 50 }, {
     id: 'extension-id', tab: { url: 'https://chatgpt.com/' },
   }, 'extension-id'), undefined);
   assert.equal(offscreenCalls, 0);

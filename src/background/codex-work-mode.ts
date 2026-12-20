@@ -1,4 +1,5 @@
 import { isConversationId } from '../shared/conversation-route.ts';
+import { trustedConversation, type CurrentDocumentConversationVerifier } from './sender-verification-identity.ts';
 import {
   CODEX_WORK_MODE_GET,
   CODEX_WORK_MODE_SET,
@@ -12,7 +13,6 @@ import {
 } from '../shared/codex-work-mode-repository.ts';
 
 export const CODEX_WORK_MODE_SESSION_KEY_PREFIX = 'chatPanelPlus.codexWorkMode.session.v1:';
-const CHATGPT_ORIGIN = 'https://chatgpt.com';
 
 export interface CodexWorkModeSessionStorageLike {
   get(keys: string | null): Promise<Record<string, unknown>>;
@@ -25,7 +25,8 @@ export interface CodexWorkModeMessageSenderLike {
   readonly origin?: string;
   readonly url?: string;
   readonly frameId?: number;
-  readonly tab?: { readonly id?: number };
+  readonly documentId?: string;
+  readonly tab?: { readonly id?: number; readonly url?: string };
 }
 
 export type CodexWorkModeMessageHandler = (
@@ -39,31 +40,21 @@ function sessionKey(tabId: number, conversationId: string): string {
   return `${CODEX_WORK_MODE_SESSION_KEY_PREFIX}${tabId}.${conversationId}`;
 }
 
-function trustedTabId(sender: CodexWorkModeMessageSenderLike, extensionId: string): number | null {
-  const tabId = sender.tab?.id;
-  if (sender.id !== extensionId || !Number.isSafeInteger(tabId) || (tabId ?? -1) < 0 || sender.frameId !== 0) return null;
-  let urlOrigin: string | undefined;
-  if (sender.url) {
-    try { urlOrigin = new URL(sender.url).origin; } catch { return null; }
-    if (urlOrigin !== CHATGPT_ORIGIN) return null;
-  }
-  if (sender.origin !== undefined && sender.origin !== CHATGPT_ORIGIN) return null;
-  if (sender.origin !== CHATGPT_ORIGIN && urlOrigin !== CHATGPT_ORIGIN) return null;
-  return tabId!;
-}
-
 export function createCodexWorkModeMessageHandler(
   session: CodexWorkModeSessionStorageLike,
   extensionId: string,
   notifyTab?: NotifyTab,
+  verifyCurrentDocument?: CurrentDocumentConversationVerifier,
 ): CodexWorkModeMessageHandler {
   return async (message, sender) => {
     const requestType = codexWorkModeRequestType(message);
-    const tabId = trustedTabId(sender, extensionId);
-    if (!requestType || tabId === null || typeof message !== 'object' || message === null || !('conversationId' in message)) return null;
+    if (!requestType || typeof message !== 'object' || message === null || !('conversationId' in message)) return null;
     const request = message as Record<string, unknown>;
     const conversationId = request.conversationId;
     if (!isConversationId(conversationId)) return null;
+    const identity = await trustedConversation(sender, extensionId, conversationId, verifyCurrentDocument);
+    if (!identity) return null;
+    const tabId = identity.tabId;
     const key = sessionKey(tabId, conversationId);
 
     if (requestType === CODEX_WORK_MODE_GET) {

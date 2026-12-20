@@ -41,7 +41,7 @@ test('foreground handler replies while the real monitor status request remains d
     async resolveAccess() { return { connectionId: 'connection-A', isCurrent: () => true }; },
     async loadOwnerMute() { return { ok: true, muted: false, revision: 0 }; },
   });
-  const responsePromise = handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH }, {
+  const responsePromise = handle({ type: CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH, conversationId: 'test' }, {
     id: 'test-extension', origin: 'https://chatgpt.com', url: 'https://chatgpt.com/c/test', frameId: 0,
     tab: { id: 4, url: 'https://chatgpt.com/c/test' },
   });
@@ -50,6 +50,7 @@ test('foreground handler replies while the real monitor status request remains d
   assert.equal(statusFinished, false);
   assert.ok(response?.ok && response.data !== null && response.data !== undefined && 'items' in response.data);
   if (response?.ok && response.data && 'items' in response.data) {
+    assert.equal(response.data.ownerConversationId, 'test');
     assert.equal(response.data.items.length, 1);
     assert.equal(response.data.events.length, 0);
     assert.equal(response.data.currentConnectionId, 'connection-A');

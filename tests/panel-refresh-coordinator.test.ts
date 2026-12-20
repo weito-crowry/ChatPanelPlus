@@ -103,6 +103,85 @@ test('manual retry runs immediately and preserves one in-flight reader', async (
   coordinator.invalidate();
 });
 
+test('手動更新は進行中の自動再試行を待ち、完了後にcoalesce済みの全reader再取得を実行する', async () => {
+  const clock = new VirtualClock();
+  const coordinator = new PanelRefreshCoordinator({ now: () => clock.now, scheduler: clock.scheduler });
+  coordinator.setRoute('conversation-a');
+  const modes: string[] = [];
+  let releaseRetry!: (result: PanelRefreshReadResult) => void;
+  let calls = 0;
+  coordinator.register('watch-list', (context) => {
+    calls += 1;
+    modes.push(context.mode);
+    if (calls === 1) return retryable();
+    if (calls === 2) return new Promise((resolve) => { releaseRetry = resolve; });
+    return { ok: true };
+  });
+
+  await coordinator.refresh();
+  await clock.advance(5_000);
+  assert.equal(calls, 2);
+  const manual = coordinator.refresh();
+  assert.equal(manual, coordinator.refresh());
+  assert.equal(calls, 2, '先行retryが終わるまではLISTを増やさない');
+  releaseRetry({ ok: true });
+  await manual;
+  assert.equal(calls, 3);
+  assert.deepEqual(modes, ['manual', 'retry', 'manual']);
+  assert.equal(coordinator.getSnapshot().status, 'success');
+  coordinator.invalidate();
+});
+
+test('route変更はqueued manual followupを取り消し、遅延retry応答から再取得しない', async () => {
+  const clock = new VirtualClock();
+  const coordinator = new PanelRefreshCoordinator({ now: () => clock.now, scheduler: clock.scheduler });
+  coordinator.setRoute('conversation-a');
+  let calls = 0;
+  let releaseRetry!: (result: PanelRefreshReadResult) => void;
+  coordinator.register('watch-list', () => {
+    calls += 1;
+    if (calls === 1) return retryable();
+    return new Promise((resolve) => { releaseRetry = resolve; });
+  });
+  await coordinator.refresh();
+  await clock.advance(5_000);
+  const manual = coordinator.refresh();
+  coordinator.setRoute('conversation-b');
+  const cancelled = await manual;
+  assert.equal(cancelled.routeIdentity, 'conversation-b');
+  releaseRetry({ ok: true });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  assert.equal(coordinator.getSnapshot().status, 'idle');
+  coordinator.invalidate();
+});
+
+test('最後のreader cleanupはqueued manual followupをcancelする', async () => {
+  const clock = new VirtualClock();
+  const coordinator = new PanelRefreshCoordinator({ now: () => clock.now, scheduler: clock.scheduler });
+  coordinator.setRoute('conversation-a');
+  let calls = 0;
+  let releaseRetry!: (result: PanelRefreshReadResult) => void;
+  const cleanup = coordinator.register('watch-list', () => {
+    calls += 1;
+    if (calls === 1) return retryable();
+    return new Promise((resolve) => { releaseRetry = resolve; });
+  });
+  await coordinator.refresh();
+  await clock.advance(5_000);
+  const manual = coordinator.refresh();
+  cleanup();
+  const cancelled = await manual;
+  assert.equal(cancelled.status, 'idle');
+  releaseRetry({ ok: true });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  assert.equal(coordinator.getSnapshot().status, 'success');
+  coordinator.invalidate();
+});
+
 test('an obsolete StrictMode reader cleanup cannot remove its replacement', async () => {
   const coordinator = new PanelRefreshCoordinator();
   coordinator.setRoute('conversation-a');

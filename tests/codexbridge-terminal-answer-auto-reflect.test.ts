@@ -29,16 +29,16 @@ function reflector(options: {
   const waits: number[] = [];
   const instance = createCodexBridgeTerminalAnswerAutoReflector({
     isEligible: options.eligible ?? (() => true),
-    async readFinalAnswer(eventId) {
-      reads.push(eventId);
-      return options.read ? options.read(eventId) : {
-        ok: true, data: { status: 'retrieved', completeness: 'confirmed', text: `answer:${eventId}` },
+    async readFinalAnswer(requestedEvent) {
+      reads.push(requestedEvent.eventId);
+      return options.read ? options.read(requestedEvent.eventId) : {
+        ok: true, data: { status: 'retrieved', completeness: 'confirmed', text: `answer:${requestedEvent.eventId}` },
       };
     },
     readTemplate: options.template ?? (async () => '##Codex最終回答##'),
     appendAnswer(text) { inserted.push(text); return options.append?.(text) ?? { ok: true }; },
     async wait(milliseconds) { waits.push(milliseconds); },
-    onResult(eventId, result) { outcomes.push({ eventId, result }); },
+    onResult(resultEvent, result) { outcomes.push({ eventId: resultEvent.eventId, result }); },
   });
   return { instance, reads, inserted, outcomes, waits };
 }

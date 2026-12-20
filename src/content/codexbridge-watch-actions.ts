@@ -23,6 +23,7 @@ export async function stopOwnedCodexBridgeWatch(options: StopWatchOptions): Prom
     await options.sendMessage({
       type: CODEX_BRIDGE_WATCH_STOP, connectionId: options.item.connectionId,
       targetId: options.item.targetId, threadId: options.item.threadId,
+      conversationId: ownerConversationId,
     });
     if (options.getConversationId() !== ownerConversationId
       || conversationIdFromPath(options.getPathname()) !== ownerConversationId) return;

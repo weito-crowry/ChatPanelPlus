@@ -3,15 +3,15 @@ import test from 'node:test';
 import { CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH, CODEX_BRIDGE_WATCH_LIST } from '../src/shared/codexbridge-thread-monitor-protocol.ts';
 import { requestCodexBridgeWatchList } from '../src/content/codexbridge-watch-list-request.ts';
 
-const snapshot = { ok: true, data: { items: [], events: [], currentConnectionId: 'connection-A',
-  summary: { watchingCount: 0, unacknowledgedThreadCount: 0 } } };
+const snapshot = (ownerConversationId: string) => ({ ok: true, data: { ownerConversationId, items: [], events: [], currentConnectionId: 'connection-A',
+  summary: { watchingCount: 0, unacknowledgedThreadCount: 0 } } });
 
 test('automatic retry uses only LIST and does not force a foreground MCP refresh', async () => {
   for (const kind of ['retry', 'storage', 'action', 'initial'] as const) {
     let sent: string | null = null;
     let expectedRoute = '';
     const result = await requestCodexBridgeWatchList(kind, 'conversation-A', (type, route) => {
-      sent = type; expectedRoute = route; return snapshot;
+      sent = type; expectedRoute = route; return snapshot(route);
     });
     assert.equal(result.ok, true);
     assert.equal(sent, CODEX_BRIDGE_WATCH_LIST);
@@ -24,7 +24,7 @@ test('manual and normal foreground reads retain the Issue #31 refresh request', 
     let sent: string | null = null;
     let expectedRoute = '';
     const result = await requestCodexBridgeWatchList(kind, 'conversation-B', (type, route) => {
-      sent = type; expectedRoute = route; return snapshot;
+      sent = type; expectedRoute = route; return snapshot(route);
     });
     assert.equal(result.ok, true);
     assert.equal(sent, CODEX_BRIDGE_WATCH_FOREGROUND_REFRESH);

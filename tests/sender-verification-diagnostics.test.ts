@@ -62,18 +62,52 @@ test('sender diagnostics retain a mismatched expected route without changing the
   assert.deepEqual(events[0]?.failedConditions, []);
 });
 
-test('watch sender verification records malformed URL state and failure without exposing raw values', () => {
+test('watch sender verification records malformed URL state and failure without exposing raw values', async () => {
   const events: SenderVerificationDiagnosticEvent[] = [];
   const diagnostics = createSenderVerificationDiagnostics({ sessionLabel: 'S-test', emit: (event) => events.push(event) });
-  const identity = trustedConversation({ id: 'extension-secret', frameId: 0, url: 'not-a-url', documentId: 'document-secret-A',
+  const identity = await trustedConversation({ id: 'extension-secret', frameId: 0, url: 'not-a-url', documentId: 'document-secret-A',
     tab: { id: 17, url: 'https://chatgpt.com/c/conversation-A' } }, 'extension-secret', undefined,
-  { recorder: diagnostics, expectedConversationId: 'conversation-A' });
+  undefined, { recorder: diagnostics, expectedConversationId: 'conversation-A' });
   assert.equal(identity, null);
   assert.equal(events[0]?.outcome, 'rejected');
   assert.equal(events[0]?.senderUrlOrigin, 'invalid');
   assert.equal(events[0]?.tabUrlOrigin, 'trusted');
   assert.ok(events[0]?.failedConditions.includes('sender-url-origin-invalid'));
   assert.doesNotMatch(JSON.stringify(events), /not-a-url|conversation-A|document-secret-A|https:\/\/|extension-secret/);
+});
+
+test('SPAのsender.url旧routeは同じdocumentのnonce pingと現在tab・期待IDで確認すれば許可する', async () => {
+  const events: SenderVerificationDiagnosticEvent[] = [];
+  const diagnostics = createSenderVerificationDiagnostics({ sessionLabel: 'S-test', emit: (event) => events.push(event) });
+  const sender = { id: 'extension-secret', origin: 'https://chatgpt.com', frameId: 0, documentId: 'document-secret-A',
+    url: 'https://chatgpt.com/c/conversation-A', tab: { id: 17, url: 'https://chatgpt.com/c/conversation-B' } };
+  let ping: unknown[] = [];
+  const identity = await trustedConversation(sender, 'extension-secret', 'conversation-B', async (...args) => {
+    ping = args;
+    return true;
+  }, { recorder: diagnostics, expectedConversationId: 'conversation-B' });
+  assert.deepEqual(identity, { tabId: 17, conversationId: 'conversation-B' });
+  assert.deepEqual(ping, [17, 'conversation-B', 'document-secret-A']);
+  assert.equal(events[0]?.senderMatchesExpectedRoute, false);
+  assert.equal(events[0]?.tabMatchesExpectedRoute, true);
+  assert.equal(events[0]?.senderMatchesTabRoute, false);
+  assert.equal(events[0]?.documentCheck, 'confirmed');
+  assert.deepEqual(events[0]?.failedConditions, []);
+  assert.doesNotMatch(JSON.stringify(events), /conversation-A|conversation-B|document-secret-A|https:\/\//);
+});
+
+test('senderがtab/期待routeと食い違う、別document、iframe、untrusted originは拒否する', async () => {
+  const verify = async (_tabId: number, _conversationId: string, documentId: string) => documentId === 'current-document';
+  const base = { id: 'extension-secret', origin: 'https://chatgpt.com', frameId: 0,
+    url: 'https://chatgpt.com/c/conversation-A', tab: { id: 17, url: 'https://chatgpt.com/c/conversation-B' } };
+  assert.equal(await trustedConversation({ ...base, documentId: 'old-document' }, 'extension-secret',
+    'conversation-B', verify), null, 'sender.route old cannot be confirmed by a different document');
+  assert.equal(await trustedConversation({ ...base, documentId: 'current-document' }, 'extension-secret',
+    'conversation-A', verify), null, 'tab route is authoritative');
+  assert.equal(await trustedConversation({ ...base, documentId: 'current-document', frameId: 2 }, 'extension-secret',
+    'conversation-B', verify), null, 'iframe is rejected');
+  assert.equal(await trustedConversation({ ...base, documentId: 'current-document', url: 'https://evil.invalid/c/conversation-A' },
+    'extension-secret', 'conversation-B', verify), null, 'trusted origin remains mandatory');
 });
 
 test('sender diagnostics deduplicate unchanged observations and cap emitted records', () => {

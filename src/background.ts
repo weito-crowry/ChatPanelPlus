@@ -92,10 +92,16 @@ function isCodexBridgeWatchMessage(message: unknown): boolean {
       || message.type === CODEX_BRIDGE_WATCH_MARK_REFLECTED);
 }
 
+const verifyCurrentDocumentConversation = async (tabId: number, conversationId: string, documentId: string): Promise<boolean> => {
+  const identity = await readOwnerTabIdentity(chrome.tabs, tabId, 1_000, documentId);
+  return identity.kind === 'identity' && identity.conversationId === conversationId;
+};
+
 const handleCodexWorkModeMessage = createCodexWorkModeMessageHandler(
   chrome.storage.session,
   chrome.runtime.id,
   (tabId, message) => chrome.tabs.sendMessage(tabId, message),
+  verifyCurrentDocumentConversation,
 );
 const conversationAudioMuteStore = new ConversationAudioMuteStore(chrome.storage.session);
 const codexBridgeOwnerLeases = new CodexBridgeSessionOwnerLeases(chrome.storage.session,
@@ -133,6 +139,7 @@ const offscreenTransport = typeof chrome.offscreen?.createDocument === 'function
   ? createOffscreenAudioTransport(chrome.offscreen, chrome.runtime, chrome.runtime.getURL('offscreen.html'))
   : null;
 const handleOutputDevicePlayback = createOutputDevicePlaybackMessageHandler({
+  verifyCurrentDocument: verifyCurrentDocumentConversation,
   loadOutputDevice: () => outputDeviceRepository.load(),
   loadAssets: () => soundAssetRepository.loadAssets(),
   loadConversationMute: async (sender, conversationId) => {
@@ -200,6 +207,7 @@ const handleConversationAudioMute = createConversationAudioMuteMessageHandler(
     tabId, conversationId, value.muted, value.revision,
   ),
   senderVerificationDiagnostics,
+  verifyCurrentDocumentConversation,
 );
 
 chrome.alarms.onAlarm.addListener((alarm) => {

@@ -8,12 +8,14 @@ import {
   type ConversationAudioMuteSessionLike,
 } from '../src/background/conversation-audio-mute.ts';
 import { createSenderVerificationDiagnostics, type SenderVerificationDiagnosticEvent } from '../src/background/sender-verification-diagnostics.ts';
+import type { CurrentDocumentConversationVerifier } from '../src/background/sender-verification-identity.ts';
 import {
   GET_CONVERSATION_AUDIO_MUTE,
   SET_CONVERSATION_AUDIO_MUTE,
 } from '../src/shared/conversation-audio-mute-protocol.ts';
 
-function fixture(diagnostics?: ReturnType<typeof createSenderVerificationDiagnostics>) {
+function fixture(diagnostics?: ReturnType<typeof createSenderVerificationDiagnostics>,
+  verifyCurrentDocument?: CurrentDocumentConversationVerifier) {
   const data: Record<string, unknown> = {};
   const removed: string[] = [];
   const session: ConversationAudioMuteSessionLike = {
@@ -28,7 +30,8 @@ function fixture(diagnostics?: ReturnType<typeof createSenderVerificationDiagnos
       for (const key of names) { removed.push(key); delete data[key]; }
     },
   };
-  const handler = createConversationAudioMuteMessageHandler(new ConversationAudioMuteStore(session), 'extension-id', undefined, diagnostics);
+  const handler = createConversationAudioMuteMessageHandler(new ConversationAudioMuteStore(session), 'extension-id', undefined,
+    diagnostics, verifyCurrentDocument);
   const sender = (tabId: number, url = 'https://chatgpt.com/c/conversation-A') => ({
     id: 'extension-id', frameId: 0, url,
     tab: { id: tabId, url },
@@ -78,24 +81,41 @@ test('sender.url・tab.url・要求conversation ID・frame ID不一致は拒否�
   assert.deepEqual(fake.data, {});
 });
 
-test('mute sender diagnostics show URL/expected-route relations and document identity without logging raw IDs', async () => {
+test('SPA旧sender routeは同一documentの現在route pingで認可し、診断に匿名のroute関係を残す', async () => {
   const events: SenderVerificationDiagnosticEvent[] = [];
   const diagnostics = createSenderVerificationDiagnostics({ sessionLabel: 'S-test', emit: (event) => events.push(event) });
-  const fake = fixture(diagnostics);
+  const fake = fixture(diagnostics, async (_tabId, conversationId, documentId) =>
+    conversationId === 'conversation-A' && documentId === 'document-secret-A');
   const sender = { ...fake.sender(11), documentId: 'document-secret-A', url: 'https://chatgpt.com/c/conversation-B' };
   assert.deepEqual(await fake.handler({ type: GET_CONVERSATION_AUDIO_MUTE, conversationId: 'conversation-A' }, sender), {
-    ok: false, reason: 'sender-unverified',
+    ok: true, value: { schemaVersion: 1, muted: false, revision: 0 }, saved: false,
   });
   assert.deepEqual(fake.data, {});
   assert.equal(events.length, 1);
-  assert.equal(events[0]?.outcome, 'rejected');
+  assert.equal(events[0]?.outcome, 'accepted');
   assert.equal(events[0]?.senderMatchesExpectedRoute, false);
   assert.equal(events[0]?.tabMatchesExpectedRoute, true);
   assert.equal(events[0]?.senderMatchesTabRoute, false);
   assert.equal(events[0]?.documentIdPresent, true);
-  assert.ok(events[0]?.failedConditions.includes('requested-sender-route-mismatch'));
+  assert.equal(events[0]?.documentCheck, 'confirmed');
+  assert.deepEqual(events[0]?.failedConditions, []);
   const serialized = JSON.stringify(events);
   assert.doesNotMatch(serialized, /conversation-A|conversation-B|document-secret-A|https:\/\//);
+});
+
+test('SPA routeの文書ping不一致・tab/期待ID不一致・sender origin不一致ではmuteを読書きしない', async () => {
+  const fake = fixture(undefined, async () => false);
+  const oldDocument = { ...fake.sender(11), documentId: 'old-document', url: 'https://chatgpt.com/c/conversation-B' };
+  assert.deepEqual(await fake.handler({ type: SET_CONVERSATION_AUDIO_MUTE, conversationId: 'conversation-A', muted: true }, oldDocument), {
+    ok: false, reason: 'sender-unverified',
+  });
+  assert.deepEqual(await fake.handler({ type: SET_CONVERSATION_AUDIO_MUTE, conversationId: 'conversation-A', muted: true }, {
+    ...fake.sender(11), tab: { id: 11, url: 'https://chatgpt.com/c/conversation-B' },
+  }), { ok: false, reason: 'sender-unverified' });
+  assert.deepEqual(await fake.handler({ type: SET_CONVERSATION_AUDIO_MUTE, conversationId: 'conversation-A', muted: true }, {
+    ...fake.sender(11), origin: 'https://evil.invalid',
+  }), { ok: false, reason: 'sender-unverified' });
+  assert.deepEqual(fake.data, {});
 });
 
 test('tab終了時にそのtabのmuteだけをsessionから削除する', async () => {

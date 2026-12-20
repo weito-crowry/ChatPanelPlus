@@ -28,6 +28,7 @@ export type SenderVerificationDiagnosticInput = Readonly<{
   expectedConversationId?: string;
   senderConversationId?: string;
   tabConversationId?: string;
+  documentCheck?: 'not-needed' | 'confirmed' | 'rejected' | 'unavailable';
   accepted: boolean;
   failedConditions: readonly string[];
 }>;
@@ -55,6 +56,7 @@ export type SenderVerificationDiagnosticEvent = Readonly<{
   documentLabel: string | null;
   documentIdPresent: boolean;
   sameDocumentAsPreviousRequest: boolean | null;
+  documentCheck: 'not-needed' | 'confirmed' | 'rejected' | 'unavailable';
   failedConditions: readonly string[];
 }>;
 
@@ -154,6 +156,7 @@ export function createSenderVerificationDiagnostics(options: RecorderOptions = {
         documentLabel,
         documentIdPresent: typeof documentId === 'string' && documentId.length > 0,
         sameDocumentAsPreviousRequest,
+        documentCheck: input.documentCheck ?? 'not-needed',
         failedConditions: [...input.failedConditions].slice(0, 16),
       };
       const signature = JSON.stringify({ ...event, at: undefined });

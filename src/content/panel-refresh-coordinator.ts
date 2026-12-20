@@ -34,6 +34,12 @@ type ActiveRun = {
   mode: PanelRefreshMode;
   promise: Promise<PanelRefreshSnapshot> | null;
 };
+type ManualFollowup = Readonly<{
+  routeIdentity: string | null;
+  routeEpoch: number;
+  promise: Promise<PanelRefreshSnapshot>;
+  resolve: (snapshot: PanelRefreshSnapshot) => void;
+}>;
 
 const RETRY_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000] as const;
 const defaultScheduler: PanelRefreshScheduler = {
@@ -58,6 +64,7 @@ export class PanelRefreshCoordinator {
   private routeEpoch = 0;
   private epoch = 0;
   private active: ActiveRun | null = null;
+  private manualFollowup: ManualFollowup | null = null;
   private retryTimer: unknown = null;
   private snapshot = emptySnapshot(null, 0);
 
@@ -79,6 +86,7 @@ export class PanelRefreshCoordinator {
     this.routeEpoch += 1;
     this.epoch += 1;
     this.active = null;
+    this.cancelManualFollowup();
     this.clearRetryTimer();
     for (const entry of this.readers.values()) {
       entry.attempt = 0;
@@ -98,6 +106,7 @@ export class PanelRefreshCoordinator {
     return () => {
       if (this.readers.get(id) !== entry) return;
       this.readers.delete(id);
+      if (this.readers.size === 0) this.cancelManualFollowup();
       this.scheduleRetryTimer();
     };
   }
@@ -111,15 +120,21 @@ export class PanelRefreshCoordinator {
   }
 
   refresh(): Promise<PanelRefreshSnapshot> {
-    if (this.active?.promise) return this.active.promise;
-    this.clearRetryTimer();
-    for (const entry of this.readers.values()) entry.nextRetryAt = null;
+    if (this.active?.promise) {
+      if (this.active.mode === 'manual') return this.active.promise;
+      if (this.manualFollowup) return this.manualFollowup.promise;
+      let resolve!: (snapshot: PanelRefreshSnapshot) => void;
+      const promise = new Promise<PanelRefreshSnapshot>((done) => { resolve = done; });
+      this.manualFollowup = { routeIdentity: this.routeIdentity, routeEpoch: this.routeEpoch, promise, resolve };
+      return promise;
+    }
     return this.startRun([...this.readers.entries()], 'manual');
   }
 
   invalidate(): void {
     this.epoch += 1;
     this.active = null;
+    this.cancelManualFollowup();
     this.clearRetryTimer();
     for (const entry of this.readers.values()) {
       entry.attempt = 0;
@@ -159,6 +174,10 @@ export class PanelRefreshCoordinator {
   }
 
   private startRun(entries: Array<[string, ReaderEntry]>, mode: PanelRefreshMode): Promise<PanelRefreshSnapshot> {
+    if (mode === 'manual') {
+      this.clearRetryTimer();
+      for (const entry of this.readers.values()) entry.nextRetryAt = null;
+    }
     const run: ActiveRun = { routeIdentity: this.routeIdentity, routeEpoch: this.routeEpoch,
       epoch: ++this.epoch, mode, promise: null };
     this.active = run;
@@ -186,7 +205,14 @@ export class PanelRefreshCoordinator {
     if (this.isCurrent(run)) {
       this.active = null;
       this.updateRetrySnapshot();
-      this.scheduleRetryTimer();
+      const followup = this.manualFollowup;
+      if (followup) {
+        this.manualFollowup = null;
+        if (followup.routeEpoch === this.routeEpoch && followup.routeIdentity === this.routeIdentity) {
+          const manualRun = this.startRun([...this.readers.entries()], 'manual');
+          void manualRun.then(followup.resolve);
+        } else followup.resolve(this.snapshot);
+      } else this.scheduleRetryTimer();
     }
     return this.snapshot;
   }
@@ -231,6 +257,12 @@ export class PanelRefreshCoordinator {
     if (this.retryTimer === null) return;
     this.scheduler.clearTimeout(this.retryTimer);
     this.retryTimer = null;
+  }
+
+  private cancelManualFollowup(): void {
+    const pending = this.manualFollowup;
+    this.manualFollowup = null;
+    pending?.resolve(emptySnapshot(this.routeIdentity, this.epoch));
   }
 
   private publish(snapshot: PanelRefreshSnapshot): void {
