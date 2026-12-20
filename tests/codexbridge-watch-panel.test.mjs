@@ -107,6 +107,11 @@ test('C欄ACKはクリック時の共通snapshotを渡し、bounded batchで別�
   assert.match(hook, /snapshot\.notifications\.filter\(\(item\) => !item\.acknowledgedAt\)/);
   assert.match(hook, /chatGPTNotificationIds\.slice\(batch \* 128/);
   assert.match(hook, /codexEventIds\.slice\(batch \* 128/);
+  assert.match(hook, /refreshCoordinator\.current!\.request\(conversationId, async \(isLatest\)/);
+  assert.match(hook, /setState\(\(current\) => beginConversationNotificationRefresh\(current, conversationId\)\)/);
+  assert.match(hook, /refreshCoordinator\.current!\.invalidate\(conversationId\)/);
+  assert.ok(hook.indexOf('requestId.current += 1;', hook.indexOf('const applySnapshotOperation'))
+    < hook.indexOf('type: operation === \'ack\' ? CONVERSATION_NOTIFICATIONS_ACK'));
   assert.match(hook, /await refresh\(\);\s*if \(!complete/);
 });
 
