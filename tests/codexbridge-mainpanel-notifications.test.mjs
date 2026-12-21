@@ -59,7 +59,7 @@ test('通知counterは0・loading・operation中に無効、detailとcounterはo
   assert.match(presentation, /groupUnacknowledgedCodexBridgeEvents/);
   assert.match(summary, /input\.listConversationId !== conversationId/);
   assert.match(card, /onAcknowledge/);
-  assert.match(card, /onAcknowledge\(notificationSnapshot\)/);
+  assert.match(card, /onAcknowledge\(snapshot\)/);
   assert.match(card, /!notifications\.some\(\(notification\) => !notification\.acknowledgedAt\)/);
   assert.match(card, /onClear/);
 });

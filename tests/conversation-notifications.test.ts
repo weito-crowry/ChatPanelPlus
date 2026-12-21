@@ -19,14 +19,15 @@ class MemoryStorage {
   async set(items: Record<string, unknown>) { for (const [key, value] of Object.entries(items)) this.values.set(key, value); }
 }
 
-function notification(assistantMessageId: string, conversationId = 'test') {
+function notification(assistantMessageId: string, conversationId = 'test', completedAt = '2026-12-20T00:00:00.000Z') {
   return { conversationId, turnKey: `turn-${assistantMessageId}`, assistantMessageId,
-    completedAt: '2026-12-20T00:00:00.000Z' };
+    completedAt };
 }
 
-function codexEvent(eventId: string, threadId: string, acknowledgedAt: string | null = null): CodexBridgeTerminalEvent {
+function codexEvent(eventId: string, threadId: string, acknowledgedAt: string | null = null,
+  detectedAt = '2026-12-20T00:00:00.000Z'): CodexBridgeTerminalEvent {
   return { eventId, watchId: `watch-${threadId}`, connectionId: 'connection-1', targetId: 'target-1', threadId,
-    turnId: `turn-${eventId}`, status: 'completed', detectedAt: '2026-12-20T00:00:00.000Z',
+    turnId: `turn-${eventId}`, status: 'completed', detectedAt,
     notificationState: 'skipped', notificationReason: 'disabled', ownerTabId: 4, ownerConversationId: 'test',
     ownerMuted: false, ownerMuteRevision: 0, acknowledgedAt };
 }
@@ -58,11 +59,11 @@ test('ChatGPT完了通知は冪等に保存され、ACK履歴とclear tombstone�
 test('worker snapshotはChatGPT回答数とCodexの未確認thread identity数を合算し、ACKはLIST時点のIDsだけを対象にする', async () => {
   const storage = new MemoryStorage();
   const store = new ChatGPTCompletionNotificationStore(storage);
-  await store.register(notification('chatgpt-1'));
-  await store.register(notification('chatgpt-2'));
-  const events = [{ ...codexEvent('codex-1', 'thread-a'), ownerDeliveryAckIndependent: true },
-    codexEvent('codex-2', 'thread-a'),
-    codexEvent('codex-3', 'thread-b', '2026-12-20T00:00:01.000Z')];
+  await store.register(notification('chatgpt-1', 'test', '2026-12-20T09:00:01.000+09:00'));
+  await store.register(notification('chatgpt-2', 'test', '2026-12-20T09:00:03.000+09:00'));
+  const events = [{ ...codexEvent('codex-1', 'thread-a', null, '2026-12-20T00:00:02.000Z'), ownerDeliveryAckIndependent: true },
+    codexEvent('codex-2', 'thread-a', null, '2026-12-20T00:00:04.000Z'),
+    codexEvent('codex-3', 'thread-b', '2026-12-20T00:00:01.000Z', '2026-12-20T00:00:05.000Z')];
   const monitor = {
     async listSnapshot(conversationId: string) {
       return { items: [], events: events.filter((event) => event.ownerConversationId === conversationId) };
@@ -88,9 +89,11 @@ test('worker snapshotはChatGPT回答数とCodexの未確認thread identity数�
   const listedSnapshot = listed?.ok ? listed.data as UnifiedConversationNotificationSnapshot : null;
   assert.ok(listedSnapshot);
   assert.equal(listedSnapshot.unreadCount, 3);
-  assert.deepEqual(listedSnapshot.unreadChatGPTIds, ['chatgpt:test:chatgpt-1', 'chatgpt:test:chatgpt-2']);
+  assert.deepEqual(listedSnapshot.unreadChatGPTIds, ['chatgpt:test:chatgpt-2', 'chatgpt:test:chatgpt-1']);
   assert.deepEqual(listedSnapshot.unreadCodexEventIds, ['codex-1', 'codex-2']);
   assert.equal(listedSnapshot.notifications.length, 5);
+  assert.deepEqual(listedSnapshot.notifications.map((item) => item.notificationId),
+    ['codex-2', 'chatgpt:test:chatgpt-2', 'codex-1', 'chatgpt:test:chatgpt-1', 'codex-3']);
   const independentNotification = listedSnapshot.notifications.find((notification) => notification.notificationId === 'codex-1');
   assert.equal(independentNotification?.source, 'codex');
   if (independentNotification?.source === 'codex') {

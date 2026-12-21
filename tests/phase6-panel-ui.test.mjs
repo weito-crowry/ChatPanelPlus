@@ -60,7 +60,7 @@ test('A/B/Cカードは既存のowner・ACK・最終回答契約を保つ', asyn
   assert.match(notifications, /phase6-card-c/);
   assert.match(watch, /onAcknowledgeNotifications/);
   assert.match(watchBody, /notificationSnapshot=\{model\.notificationSnapshot\}/);
-  assert.match(notifications, /onAcknowledge\(notificationSnapshot\)/);
+  assert.match(notifications, /onAcknowledge\(snapshot\)/);
   assert.match(watch, /CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER/);
   assert.match(watch, /event\.ownerConversationId !== currentConversationId/);
   assert.match(watchBody, /選択threadの監視を開始/);
