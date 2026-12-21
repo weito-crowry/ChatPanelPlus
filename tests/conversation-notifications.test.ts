@@ -60,7 +60,8 @@ test('worker snapshotはChatGPT回答数とCodexの未確認thread identity数�
   const store = new ChatGPTCompletionNotificationStore(storage);
   await store.register(notification('chatgpt-1'));
   await store.register(notification('chatgpt-2'));
-  const events = [codexEvent('codex-1', 'thread-a'), codexEvent('codex-2', 'thread-a'),
+  const events = [{ ...codexEvent('codex-1', 'thread-a'), ownerDeliveryAckIndependent: true },
+    codexEvent('codex-2', 'thread-a'),
     codexEvent('codex-3', 'thread-b', '2026-12-20T00:00:01.000Z')];
   const monitor = {
     async listSnapshot(conversationId: string) {
@@ -90,6 +91,11 @@ test('worker snapshotはChatGPT回答数とCodexの未確認thread identity数�
   assert.deepEqual(listedSnapshot.unreadChatGPTIds, ['chatgpt:test:chatgpt-1', 'chatgpt:test:chatgpt-2']);
   assert.deepEqual(listedSnapshot.unreadCodexEventIds, ['codex-1', 'codex-2']);
   assert.equal(listedSnapshot.notifications.length, 5);
+  const independentNotification = listedSnapshot.notifications.find((notification) => notification.notificationId === 'codex-1');
+  assert.equal(independentNotification?.source, 'codex');
+  if (independentNotification?.source === 'codex') {
+    assert.equal(independentNotification.event.ownerDeliveryAckIndependent, true);
+  }
 
   await store.register(notification('chatgpt-new'));
   events.push(codexEvent('codex-new', 'thread-a'));

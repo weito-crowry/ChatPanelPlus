@@ -41,7 +41,7 @@ const WATCH_SNAPSHOT_KEYS = ['watchId', 'connectionId', 'targetId', 'threadId', 
 const TERMINAL_EVENT_KEYS = ['eventId', 'watchId', 'connectionId', 'targetId', 'threadId', 'turnId', 'status',
   'taskKind', 'workflowId', 'runId', 'workflowLifecycle', 'businessStatus', 'terminalEvidenceSource', 'detectedAt',
   'notificationState', 'notificationReason', 'ownerTabId', 'ownerConversationId', 'ownerMuted', 'ownerMuteRevision',
-  'ownerDeliveryState', 'acknowledgedAt'] as const;
+  'ownerDeliveryState', 'ownerDeliveryAckIndependent', 'acknowledgedAt'] as const;
 
 function isWatchSnapshot(value: unknown): value is CodexBridgeWatchSnapshot {
   if (!isRecord(value) || !hasOnlyKeys(value, WATCH_SNAPSHOT_KEYS)) return false;
