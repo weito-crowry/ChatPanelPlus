@@ -1,5 +1,6 @@
 import {
   isCodexBridgeTerminalEventSavedMessage,
+  type CodexBridgeFinalAnswerResult,
   type CodexBridgeTerminalEventSavedMessage,
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import {
@@ -25,7 +26,15 @@ export type CodexBridgeAutoReflectDependencies = Readonly<{
   onResult: (event: CodexBridgeTerminalEventSavedMessage, result: CodexBridgeAutoReflectResult) => void;
 }>;
 
-const PENDING_RETRY_DELAYS = [250, 500] as const;
+const FINAL_ANSWER_READ_RETRY_DELAYS = [250, 500] as const;
+const RETRYABLE_FINAL_ANSWER_FAILURE_REASONS = new Set([
+  'timeout', 'disconnected', 'http-error', 'storage_unavailable', 'remote_target_unavailable',
+]);
+
+function isRetryableFinalAnswerRead(answer: Exclude<CodexBridgeFinalAnswerResult, { status: 'pending' }>): boolean {
+  return (answer.status === 'failed' || answer.status === 'unavailable')
+    && RETRYABLE_FINAL_ANSWER_FAILURE_REASONS.has(answer.reason);
+}
 
 export function isTerminalEventNewerThanAutoReflectEnable(
   event: Pick<CodexBridgeTerminalEventSavedMessage, 'detectedAt'>,
@@ -43,21 +52,29 @@ export function createCodexBridgeTerminalAnswerAutoReflector(dependencies: Codex
   async function process(event: CodexBridgeTerminalEventSavedMessage, enabledAtReceipt: boolean): Promise<void> {
     const report = (result: CodexBridgeAutoReflectResult) => dependencies.onResult(event, result);
     if (!enabledAtReceipt) { report({ status: 'not-reflected', reason: 'disabled' }); return; }
-    for (let attempt = 0; attempt <= PENDING_RETRY_DELAYS.length; attempt += 1) {
+    for (let attempt = 0; attempt <= FINAL_ANSWER_READ_RETRY_DELAYS.length; attempt += 1) {
       if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
       let response: unknown;
       try { response = await dependencies.readFinalAnswer(event); }
-      catch { report({ status: 'not-reflected', reason: 'retrieval-failed' }); return; }
-      if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
-      const answer = parseCodexBridgeFinalAnswer(response);
-      if (!answer) { report({ status: 'not-reflected', reason: 'retrieval-failed' }); return; }
-      if (answer.status === 'pending') {
-        const delay = PENDING_RETRY_DELAYS[attempt];
+      catch {
+        const delay = FINAL_ANSWER_READ_RETRY_DELAYS[attempt];
         if (delay !== undefined) {
           await dependencies.wait(delay);
           continue;
         }
-        report({ status: 'not-reflected', reason: 'pending' });
+        report({ status: 'not-reflected', reason: 'retrieval-failed' });
+        return;
+      }
+      if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
+      const answer = parseCodexBridgeFinalAnswer(response);
+      if (!answer) { report({ status: 'not-reflected', reason: 'retrieval-failed' }); return; }
+      if (answer.status === 'pending' || isRetryableFinalAnswerRead(answer)) {
+        const delay = FINAL_ANSWER_READ_RETRY_DELAYS[attempt];
+        if (delay !== undefined) {
+          await dependencies.wait(delay);
+          continue;
+        }
+        report({ status: 'not-reflected', reason: answer.status === 'pending' ? 'pending' : 'retrieval-failed' });
         return;
       }
       if (answer.status === 'no-final-answer') { report({ status: 'not-reflected', reason: 'no-final-answer' }); return; }
