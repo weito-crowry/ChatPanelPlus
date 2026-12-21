@@ -9,6 +9,7 @@ import {
 } from '../shared/codexbridge-thread-monitor-protocol.ts';
 import { appendTextAtEnd } from './editor/append-text.ts';
 import { getBrowserEditorEnvironment } from './editor/adapter.ts';
+import { persistCodexBridgeAutoReflectDiagnostic } from './codexbridge-terminal-answer-auto-reflect-diagnostic.ts';
 import {
   createCodexBridgeTerminalAnswerAutoReflector,
   isTerminalEventNewerThanAutoReflectEnable,
@@ -17,6 +18,23 @@ import {
 
 function resultLabel(result: CodexBridgeAutoReflectResult): string {
   if (result.status === 'reflected') return '最終回答を入力欄の下書きへ反映しました。送信はしていません。';
+  if (result.reason === 'unexpected-error') return '自動反映処理で予期しない例外が発生しました。診断: processing-exception';
+  if (result.reason === 'insertion-failed') {
+    const insertionFailureLabels: Record<typeof result.insertionFailure, string> = {
+      'editor-not-found': 'editor-not-found（入力欄なし）',
+      'editor-hidden': 'editor-hidden（入力欄が非表示）',
+      'editor-disabled': 'editor-disabled（入力欄が編集不可）',
+      'selection-invalid': 'selection-invalid（挿入位置を確認できない）',
+      'edit-rejected': 'edit-rejected（編集コマンドが拒否された）',
+      'composer-changed': 'composer-changed（挿入処理中に入力欄が変わった）',
+      'complex-content': 'complex-content（添付等を含む入力欄）',
+      'ime-composing': 'ime-composing（IME変換中）',
+      'edit-unconfirmed': 'edit-unconfirmed（編集結果を確認できない）',
+      'unexpected-error': 'unexpected-error（入力欄処理内の例外）',
+      'append-threw': 'append-threw（追記関数から例外）',
+    };
+    return `入力欄へ反映できません。C欄から手動取得できます。診断: ${insertionFailureLabels[result.insertionFailure]}。自動再試行はしていません。`;
+  }
   const labels: Record<Extract<CodexBridgeAutoReflectResult, { status: 'not-reflected' }>['reason'], string> = {
     disabled: '自動反映OFFのため、この終了通知は未反映です。',
     'route-or-setting-changed': '会話または設定が変わったため未反映です。',
@@ -31,6 +49,7 @@ function resultLabel(result: CodexBridgeAutoReflectResult): string {
     'complex-content': '入力欄に添付等があるため未反映です。C欄から手動取得できます。',
     'insertion-failed': '入力欄へ反映できません。C欄から手動取得できます。',
     'template-unavailable': '最終回答テンプレートを読み込めないか不正なため未反映です。Optionsの設定を確認してください。',
+    'unexpected-error': '自動反映処理で予期しない例外が発生しました。診断: processing-exception',
   };
   return labels[result.reason];
 }
@@ -103,6 +122,7 @@ export function CodexBridgeTerminalAnswerAutoReflectControl({ conversationId }: 
       appendAnswer(text) { return appendTextAtEnd(text, getBrowserEditorEnvironment()); },
       wait: (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds)),
       onResult(event, result) {
+        persistCodexBridgeAutoReflectDiagnostic(result);
         setStatus(resultLabel(result));
         if (result.status === 'reflected') {
           void chrome.runtime.sendMessage({ type: CODEX_BRIDGE_WATCH_MARK_REFLECTED, eventId: event.eventId,

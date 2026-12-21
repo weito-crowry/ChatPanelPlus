@@ -8,6 +8,7 @@ import {
   createCodexBridgeTerminalAnswerAutoReflector,
   isTerminalEventNewerThanAutoReflectEnable,
 } from '../src/content/codexbridge-terminal-answer-auto-reflect.ts';
+import { createCodexBridgeAutoReflectDiagnostic } from '../src/content/codexbridge-terminal-answer-auto-reflect-diagnostic.ts';
 import type { EditResult } from '../src/content/editor/adapter.ts';
 
 const event = (eventId: string, ownerConversationId = 'conversation-A') => ({
@@ -22,6 +23,7 @@ function reflector(options: {
   template?: () => Promise<unknown>;
   eligible?: () => boolean;
   append?: (text: string) => EditResult;
+  onResult?: (eventId: string, result: unknown) => void;
 } = {}) {
   const reads: string[] = [];
   const inserted: string[] = [];
@@ -38,7 +40,10 @@ function reflector(options: {
     readTemplate: options.template ?? (async () => '##Codex最終回答##'),
     appendAnswer(text) { inserted.push(text); return options.append?.(text) ?? { ok: true }; },
     async wait(milliseconds) { waits.push(milliseconds); },
-    onResult(resultEvent, result) { outcomes.push({ eventId: resultEvent.eventId, result }); },
+    onResult(resultEvent, result) {
+      outcomes.push({ eventId: resultEvent.eventId, result });
+      options.onResult?.(resultEvent.eventId, result);
+    },
   });
   return { instance, reads, inserted, outcomes, waits };
 }
@@ -242,4 +247,62 @@ test('template読込中のowner route変更では取得済み回答も挿入し�
   await work;
   assert.deepEqual(h.inserted, []);
   assert.deepEqual(h.outcomes[0]?.result, { status: 'not-reflected', reason: 'route-or-setting-changed' });
+});
+
+test('C47挿入失敗は編集理由を保持し、同じeventで追記を再試行しない', async () => {
+  for (const failure of [
+    'selection-invalid', 'edit-rejected', 'composer-changed', 'edit-unconfirmed', 'unexpected-error',
+  ] as const) {
+    const h = reflector({ append: () => ({ ok: false, reason: failure }) });
+    assert.equal(await h.instance.receive(event(`failure:${failure}`), true), true);
+    assert.deepEqual(h.outcomes[0]?.result, {
+      status: 'not-reflected', reason: 'insertion-failed', insertionFailure: failure,
+    }, failure);
+    assert.equal(h.inserted.length, 1, failure);
+    assert.deepEqual(h.waits, [], failure);
+  }
+});
+
+test('追記関数例外は例外内容を残さずappend-threwとして一度だけ報告する', async () => {
+  const h = reflector({ append: () => { throw new Error('private answer text'); } });
+  assert.equal(await h.instance.receive(event('append-threw'), true), true);
+  assert.deepEqual(h.outcomes[0]?.result, {
+    status: 'not-reflected', reason: 'insertion-failed', insertionFailure: 'append-threw',
+  });
+  assert.equal(JSON.stringify(h.outcomes).includes('private answer text'), false);
+  assert.equal(h.inserted.length, 1);
+});
+
+test('処理中の予期しない例外をretrieval-failedへ誤分類せず、内容を出さない', async () => {
+  const h = reflector({ eligible: () => { throw new Error('private route detail'); } });
+  assert.equal(await h.instance.receive(event('processing-threw'), true), true);
+  assert.deepEqual(h.outcomes[0]?.result, {
+    status: 'not-reflected', reason: 'unexpected-error', stage: 'processing',
+  });
+  assert.deepEqual(h.reads, []);
+  assert.equal(JSON.stringify(h.outcomes).includes('private route detail'), false);
+});
+
+test('結果UIのcallback例外は挿入結果を変えず、eventを二重報告しない', async () => {
+  let callbackCount = 0;
+  const h = reflector({ onResult: () => { callbackCount += 1; throw new Error('callback failed'); } });
+  assert.equal(await h.instance.receive(event('result-callback-threw'), true), true);
+  assert.equal(callbackCount, 1);
+  assert.deepEqual(h.inserted, ['answer:result-callback-threw']);
+});
+
+test('永続診断は時刻と分類だけを含み、eventや回答本文を含まない', () => {
+  const diagnostic = createCodexBridgeAutoReflectDiagnostic({
+    status: 'not-reflected', reason: 'insertion-failed', insertionFailure: 'edit-unconfirmed',
+  }, 1_800_000_000_000);
+  assert.deepEqual(diagnostic, {
+    schemaVersion: 1,
+    recordedAt: 1_800_000_000_000,
+    status: 'not-reflected',
+    reason: 'insertion-failed',
+    insertionFailure: 'edit-unconfirmed',
+  });
+  assert.equal(JSON.stringify(diagnostic).includes('eventId'), false);
+  assert.equal(JSON.stringify(diagnostic).includes('conversationId'), false);
+  assert.equal(JSON.stringify(diagnostic).includes('text'), false);
 });

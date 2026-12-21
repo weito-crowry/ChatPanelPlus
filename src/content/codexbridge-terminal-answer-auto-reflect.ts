@@ -8,13 +8,23 @@ import {
   renderCodexBridgeTerminalAnswerTemplate,
 } from '../shared/codexbridge-terminal-answer-template.ts';
 import { parseCodexBridgeFinalAnswer } from './codexbridge-watch-response.ts';
-import type { EditResult } from './editor/adapter.ts';
+import type { EditFailureReason, EditResult } from './editor/adapter.ts';
+
+export type CodexBridgeAutoReflectInsertionFailure = EditFailureReason | 'append-threw';
 
 export type CodexBridgeAutoReflectResult = Readonly<{ status: 'reflected' }> | Readonly<{
   status: 'not-reflected';
   reason: 'disabled' | 'route-or-setting-changed' | 'pending' | 'no-final-answer' | 'unconfirmed'
     | 'incomplete' | 'retrieval-failed' | 'empty-answer' | 'editor-not-found' | 'ime-composing'
-    | 'complex-content' | 'insertion-failed' | 'template-unavailable';
+    | 'complex-content' | 'template-unavailable';
+}> | Readonly<{
+  status: 'not-reflected';
+  reason: 'insertion-failed';
+  insertionFailure: CodexBridgeAutoReflectInsertionFailure;
+}> | Readonly<{
+  status: 'not-reflected';
+  reason: 'unexpected-error';
+  stage: 'processing';
 }>;
 
 export type CodexBridgeAutoReflectDependencies = Readonly<{
@@ -49,11 +59,15 @@ export function createCodexBridgeTerminalAnswerAutoReflector(dependencies: Codex
   const seen = new Set<string>();
   const conversationTails = new Map<string, Promise<void>>();
 
+  function report(event: CodexBridgeTerminalEventSavedMessage, result: CodexBridgeAutoReflectResult): void {
+    try { dependencies.onResult(event, result); } catch { /* Result reporting must not change insertion outcome. */ }
+  }
+
   async function process(event: CodexBridgeTerminalEventSavedMessage, enabledAtReceipt: boolean): Promise<void> {
-    const report = (result: CodexBridgeAutoReflectResult) => dependencies.onResult(event, result);
-    if (!enabledAtReceipt) { report({ status: 'not-reflected', reason: 'disabled' }); return; }
+    const reportResult = (result: CodexBridgeAutoReflectResult) => report(event, result);
+    if (!enabledAtReceipt) { reportResult({ status: 'not-reflected', reason: 'disabled' }); return; }
     for (let attempt = 0; attempt <= FINAL_ANSWER_READ_RETRY_DELAYS.length; attempt += 1) {
-      if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
+      if (!dependencies.isEligible(event)) { reportResult({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
       let response: unknown;
       try { response = await dependencies.readFinalAnswer(event); }
       catch {
@@ -62,47 +76,50 @@ export function createCodexBridgeTerminalAnswerAutoReflector(dependencies: Codex
           await dependencies.wait(delay);
           continue;
         }
-        report({ status: 'not-reflected', reason: 'retrieval-failed' });
+        reportResult({ status: 'not-reflected', reason: 'retrieval-failed' });
         return;
       }
-      if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
+      if (!dependencies.isEligible(event)) { reportResult({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
       const answer = parseCodexBridgeFinalAnswer(response);
-      if (!answer) { report({ status: 'not-reflected', reason: 'retrieval-failed' }); return; }
+      if (!answer) { reportResult({ status: 'not-reflected', reason: 'retrieval-failed' }); return; }
       if (answer.status === 'pending' || isRetryableFinalAnswerRead(answer)) {
         const delay = FINAL_ANSWER_READ_RETRY_DELAYS[attempt];
         if (delay !== undefined) {
           await dependencies.wait(delay);
           continue;
         }
-        report({ status: 'not-reflected', reason: answer.status === 'pending' ? 'pending' : 'retrieval-failed' });
+        reportResult({ status: 'not-reflected', reason: answer.status === 'pending' ? 'pending' : 'retrieval-failed' });
         return;
       }
-      if (answer.status === 'no-final-answer') { report({ status: 'not-reflected', reason: 'no-final-answer' }); return; }
-      if (answer.status === 'incomplete') { report({ status: 'not-reflected', reason: 'incomplete' }); return; }
+      if (answer.status === 'no-final-answer') { reportResult({ status: 'not-reflected', reason: 'no-final-answer' }); return; }
+      if (answer.status === 'incomplete') { reportResult({ status: 'not-reflected', reason: 'incomplete' }); return; }
       if (answer.status === 'unavailable' || answer.status === 'failed') {
-        report({ status: 'not-reflected', reason: 'retrieval-failed' }); return;
+        reportResult({ status: 'not-reflected', reason: 'retrieval-failed' }); return;
       }
-      if (answer.completeness !== 'confirmed') { report({ status: 'not-reflected', reason: 'unconfirmed' }); return; }
-      if (!answer.text) { report({ status: 'not-reflected', reason: 'empty-answer' }); return; }
-      if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
+      if (answer.completeness !== 'confirmed') { reportResult({ status: 'not-reflected', reason: 'unconfirmed' }); return; }
+      if (!answer.text) { reportResult({ status: 'not-reflected', reason: 'empty-answer' }); return; }
+      if (!dependencies.isEligible(event)) { reportResult({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
       let template: unknown;
       try { template = await dependencies.readTemplate(); }
-      catch { report({ status: 'not-reflected', reason: 'template-unavailable' }); return; }
+      catch { reportResult({ status: 'not-reflected', reason: 'template-unavailable' }); return; }
       if (!isValidCodexBridgeTerminalAnswerTemplate(template)) {
-        report({ status: 'not-reflected', reason: 'template-unavailable' }); return;
+        reportResult({ status: 'not-reflected', reason: 'template-unavailable' }); return;
       }
-      if (!dependencies.isEligible(event)) { report({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
+      if (!dependencies.isEligible(event)) { reportResult({ status: 'not-reflected', reason: 'route-or-setting-changed' }); return; }
       const rendered = renderCodexBridgeTerminalAnswerTemplate(template, answer.text);
       let insertion: EditResult;
       try { insertion = dependencies.appendAnswer(rendered); }
-      catch { report({ status: 'not-reflected', reason: 'insertion-failed' }); return; }
-      if (insertion.ok) { report({ status: 'reflected' }); return; }
-      if (insertion.reason === 'editor-not-found' || insertion.reason === 'editor-hidden' || insertion.reason === 'editor-disabled') {
-        report({ status: 'not-reflected', reason: 'editor-not-found' }); return;
+      catch {
+        reportResult({ status: 'not-reflected', reason: 'insertion-failed', insertionFailure: 'append-threw' });
+        return;
       }
-      if (insertion.reason === 'ime-composing') { report({ status: 'not-reflected', reason: 'ime-composing' }); return; }
-      if (insertion.reason === 'complex-content') { report({ status: 'not-reflected', reason: 'complex-content' }); return; }
-      report({ status: 'not-reflected', reason: 'insertion-failed' });
+      if (insertion.ok) { reportResult({ status: 'reflected' }); return; }
+      if (insertion.reason === 'editor-not-found' || insertion.reason === 'editor-hidden' || insertion.reason === 'editor-disabled') {
+        reportResult({ status: 'not-reflected', reason: 'editor-not-found' }); return;
+      }
+      if (insertion.reason === 'ime-composing') { reportResult({ status: 'not-reflected', reason: 'ime-composing' }); return; }
+      if (insertion.reason === 'complex-content') { reportResult({ status: 'not-reflected', reason: 'complex-content' }); return; }
+      reportResult({ status: 'not-reflected', reason: 'insertion-failed', insertionFailure: insertion.reason });
       return;
     }
   }
@@ -119,7 +136,7 @@ export function createCodexBridgeTerminalAnswerAutoReflector(dependencies: Codex
       if (conversationTails.get(event.ownerConversationId) === tail) conversationTails.delete(event.ownerConversationId);
     });
     return task.then(() => true, () => {
-      dependencies.onResult(event, { status: 'not-reflected', reason: 'retrieval-failed' });
+      report(event, { status: 'not-reflected', reason: 'unexpected-error', stage: 'processing' });
       return true;
     });
   }
