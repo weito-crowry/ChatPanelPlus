@@ -71,3 +71,21 @@ Chrome実機受入: **主要正常系PASS（部分受入）／残項目NOT_RUN**
 | OFF・過去event | **NOT_RUN** | 初回はC47をONにし忘れて再試験した。OFF時の入力不変、ON前event、reload後の再処理なしは独立観測なし。 |
 | 選択範囲・watch起点・近接/同時完了・owner tab/別会話/SPA | **NOT_RUN** | 手動watchとC46自動watchの起点差、選択範囲復元、競合順序、owner/route分離は未観測。 |
 | audio OFF/mute・IME・添付・入力欄不可・C37取得失敗/手動fallback | **NOT_RUN** | 独立性と非反映時の各状態は未観測。 |
+
+## 共通通知ACKと新規event配送の競合修正（2026-12-21）
+
+- source-levelの再現条件は、終端eventを保存した直後、owner lease解決中に通知ACKが先着するケース。従来はACK済みeventをdelivery pendingから除外し、新規eventのowner messageが送信されないことを確認した。
+- 新しく保存するowner eventには `ownerDeliveryAckIndependent: true` を保持する。これによりACK後も配送pendingとowner lease復帰後のresume対象に残る。新規eventの重複mergeではこの印を維持する一方、印のない旧ACK済みeventはduplicate candidateだけで開き直さない。
+- `ownerDeliveryState: requested/delivered` の既存dedupeは変更しない。ACK済みの既存/legacy pending event（ACK独立印なし）はresume対象外のままとし、ACK済み履歴を遡って配送しない。
+- ACK先着、owner解決中の同時再試行、owner lease復帰後の複数event配送とrestore再実行、重複event merge、legacy ACK済みevent抑止を自動テストで確認する。
+- 検証結果: 関連テスト **26/26 PASS**、`pnpm test` **1121/1121 PASS**、`pnpm typecheck`・`pnpm lint`・`pnpm build` **PASS**。
+- Chrome実機で今回のユーザー報告と同じ順序が起きたかは **未確認**。自動再現はdelivery classの制御されたowner-lease遅延を使ったもの。
+
+### ACK競合のChrome確認手順
+
+1. 修正版をbuildした後、ユーザーがrepo直下 `dist/` の拡張を `chrome://extensions` で再読み込みし、ChatGPT会話をF5する。
+2. 対象会話のC47をONにし、新規Codex watchを完了させる。終了通知が表示された直後にsummary counterまたはC欄のACKを押す。
+3. 最終回答が入力欄へ一度だけ追記され、通知履歴は確認済みになり、送信されないことを確認する。
+4. 通知ACKを押さない通常系、近接した複数event、owner tab/leaseの復帰も確認する。会話本文やevent IDは記録せず、ACKのタイミング・C欄状態・追記回数だけを記録する。
+
+この追記は実装上確認できた競合と自動検証を記録するもので、ユーザー報告の実機原因が一致したことを示さない。
