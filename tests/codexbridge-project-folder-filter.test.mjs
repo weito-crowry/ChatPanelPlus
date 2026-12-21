@@ -13,6 +13,9 @@ test('A一覧は取得済みthreadにだけproject cwd filterを適用し、す�
   assert.match(list, /<CodexBridgeProjectFolderFilter/);
   assert.match(list, /threads=\{threadsLoaded \? threads : \[\]\}/);
   assert.match(list, /onSelectThread=\{/);
+  assert.match(list, /watch=\{watch\}/);
+  assert.match(filter, /className=\{?[^\n]*phase6-thread-watch-start/);
+  assert.match(filter, /watch\.start\(thread\)/);
   assert.match(filter, /useState\(''\)/);
   assert.match(filter, /filterThreadsByFolderPatterns/);
   assert.match(filter, /一致.*取得済み/s);
@@ -37,4 +40,5 @@ test('Bridge候補は登録済みIDと手動優先の有効名を使いメタデ
   assert.match(filter, /names\.projectIds/);
   assert.match(filter, /PROJECT_NAME_METADATA_STORAGE_KEY/);
   assert.match(filter, /formatProjectNameLabel\(id, namesState\.names\[id\]\)/);
+  assert.match(filter, /title=\{selectedProject\?\.label/);
 });

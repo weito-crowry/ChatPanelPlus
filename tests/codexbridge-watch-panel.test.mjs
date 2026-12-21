@@ -147,43 +147,54 @@ test('B distinguishes a held terminal status and exposes transition and executio
 });
 
 test('別会話のwatch再登録成功を通知し、過去eventは元ownerのまま扱う', async () => {
-  const source = await readFile(sourcePath, 'utf8');
-  assert.match(source, /response\.data\.transferred === true/);
-  assert.match(source, /監視登録をこの会話へ移管しました。過去の通知は元の会話に残ります。/);
+  const [source, start] = await Promise.all([readFile(sourcePath, 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-row-start.ts', import.meta.url)), 'utf8')]);
+  assert.match(start, /response\.data\.transferred === true/);
+  assert.match(start, /監視登録をこの会話へ移管しました。過去の通知は元の会話に残ります。/);
   assert.match(source, /ownerConversationId !== ownerConversationId/);
   assert.doesNotMatch(source, /別会話の登録元で監視中です/);
 });
 
-test('Aのthread選択・更新は監視開始を送らず、Bの明示ボタンだけがWATCH_STARTを起動する', async () => {
-  const [list, watch, body] = await Promise.all([readFile(fileURLToPath(new URL('../src/content/CodexBridgeList.tsx', import.meta.url)), 'utf8'),
-    readFile(sourcePath, 'utf8'), readFile(panelBodyPath, 'utf8')]);
-  assert.doesNotMatch(list, /CODEX_BRIDGE_WATCH_START|startWatch\(/);
+test('Aの各thread行から正しいidentityで監視を開始し、Bは状態と解除を表示する', async () => {
+  const [list, watch, body, filter, start] = await Promise.all([readFile(fileURLToPath(new URL('../src/content/CodexBridgeList.tsx', import.meta.url)), 'utf8'),
+    readFile(sourcePath, 'utf8'), readFile(panelBodyPath, 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/CodexBridgeProjectFolderFilter.tsx', import.meta.url)), 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-row-start.ts', import.meta.url)), 'utf8')]);
+  assert.match(list, /renderThreadList=\{renderThreadList\}/);
   assert.match(list, /CODEX_BRIDGE_MCP_GET_THREADS/);
   assert.match(list, /setWatchFeedbackResetToken\(\(current\) => current \+ 1\)/);
   assert.match(list, /watchFeedbackResetToken=\{watchFeedbackResetToken\}/);
-  assert.match(watch, /type: CODEX_BRIDGE_WATCH_START/);
-  assert.match(watch, /start: \(\) => \{ void startWatch\(\); \}/);
-  assert.match(body, /onClick=\{actions\.start\}/);
-  assert.equal((watch.match(/void startWatch\(\);/g) ?? []).length, 1);
+  assert.match(watch, /startCodexBridgeWatchRow\(/);
+  assert.match(start, /type: CODEX_BRIDGE_WATCH_START, targetId: thread\.targetId,[\s\S]*?threadId: thread\.id, conversationId, connectionId/);
+  assert.match(start, /input\.feedback\.isCurrent\(ticket, input\.getCurrentIdentity\(\)\)/);
+  assert.match(watch, /watchStartInFlight = useRef/);
+  assert.match(start, /input\.inFlight\.current/);
+  assert.match(filter, /codexBridgeWatchRowState\(/);
+  assert.match(filter, /onClick=\{\(\) => watch\.start\(thread\)\}/);
+  assert.match(filter, /登録中…/);
+  assert.match(filter, /監視済み/);
+  assert.doesNotMatch(body, /選択threadの監視を開始/);
+  assert.match(body, /選択threadの監視を解除/);
 });
 
-test('選択変更・A更新・明示再試行で旧エラーを整理し、disabled理由と取得失敗を明示する', async () => {
-  const [source, body, presentation, listStatus] = await Promise.all([
+test('接続・owner・thread identityの変更で旧エラーを整理し、開始不可理由と取得失敗を明示する', async () => {
+  const [source, body, presentation, listStatus, start] = await Promise.all([
     readFile(sourcePath, 'utf8'), readFile(panelBodyPath, 'utf8'), readFile(presentationPath, 'utf8'), readFile(listStatusPath, 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-row-start.ts', import.meta.url)), 'utf8'),
   ]);
-  assert.match(source, /watchStartFeedback\.current\.invalidate\(\);\s*setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[selected\?\.targetId, selected\?\.threadId\]\)/);
+  assert.match(source, /watchStartFeedback\.current\.invalidate\(\);\s*setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[conversationId, target\?\.id, currentConnectionId\]\)/);
   assert.match(source, /setWatchStartError\(''\);\s*setWatchMessage\(''\);\s*\}, \[watchFeedbackResetToken\]\)/);
   assert.match(source, /refreshList\(kind: WatchListRequestKind = 'storage', clearStartError = false,[\s\S]*?reportRefresh = true,[\s\S]*?isCurrent: \(\) => boolean/);
   assert.match(source, /if \(clearStartError\) setWatchStartError\(''\)/);
   assert.match(source, /refreshList\('manual', true\)/);
-  assert.match(source, /recordFailure\(ticket, currentWatchStartIdentity\(\)\)/);
+  assert.match(start, /input\.feedback\.recordFailure\(ticket, input\.getCurrentIdentity\(\)\)/);
   assert.match(await readFile(feedbackPath, 'utf8'), /if \(reason === 'invalid-request'\) return/);
-  assert.match(source, /watchStartFeedback\.current\.isCurrent\(ticket, currentWatchStartIdentity\(\)\)/);
+  assert.match(start, /input\.feedback\.isCurrent\(ticket, input\.getCurrentIdentity\(\)\)/);
   const foregroundRefresh = source.slice(source.indexOf('const refreshForeground'), source.indexOf('const timer'));
   assert.doesNotMatch(foregroundRefresh, /setWatchStartError/);
   assert.match(body, /model\.watchStartError && <p className="codex-bridge-error" role="alert">/);
-  assert.match(body, /aria-describedby=\{model\.startDisabledReason \? model\.startReasonId : undefined\}/);
-  assert.match(presentation, /Aのスレッド一覧で対象を選択してください/);
+  assert.doesNotMatch(body, /model\.startDisabledReason|model\.startReasonId/);
+  assert.match(presentation, /監視一覧を確認できません/);
   assert.match(presentation, /Bridge接続IDが未取得です/);
   assert.match(presentation, /会話IDを確認できません/);
   assert.match(body, /<CodexBridgeWatchListStatus failure=\{model\.listFailure\}/);
@@ -194,13 +205,14 @@ test('選択変更・A更新・明示再試行で旧エラーを整理し、disa
 });
 
 test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一覧として表示しない', async () => {
-  const [source, body, coordinator, response, request, retry] = await Promise.all([
+  const [source, body, coordinator, response, request, retry, start] = await Promise.all([
     readFile(sourcePath, 'utf8'),
     readFile(panelBodyPath, 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-list-coordinator.ts', import.meta.url)), 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-response.ts', import.meta.url)), 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-list-request.ts', import.meta.url)), 'utf8'),
     readFile(fileURLToPath(new URL('../src/content/useCodexBridgeWatchListRetry.ts', import.meta.url)), 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/codexbridge-watch-row-start.ts', import.meta.url)), 'utf8'),
   ]);
   assert.match(source, /new WatchListRequestCoordinator\(\)/);
   assert.match(source, /refreshList\('initial'\)/);
@@ -213,7 +225,7 @@ test('B監視一覧は要求を調停・timeoutし、未取得/失敗を空一�
   assert.match(request, /sendWatchListRequestWithTimeout/);
   assert.match(retry, /scheduleWatchListRetry/);
   assert.match(retry, /window\.setInterval\(update, 1_000\)/);
-  assert.match(source, /listConversationId !== ownerConversationId \|\| listLoading \|\| listFailure[\s\S]*?\|\| !currentConnectionId/);
+  assert.match(start, /!conversationId \|\| !connectionId[\s\S]*?input\.listConversationId !== conversationId \|\| input\.listLoading \|\| input\.listFailed/);
   assert.match(body, /model\.currentItems\.length === 0 && model\.listIsCurrent && !model\.listLoading && !model\.listFailure/);
   assert.match(body, /model\.listIsCurrent && !model\.listFailure \? `\$\{model\.currentItems\.length\}件` : '—'/);
   assert.match(source, /listFailureConversationId/);
@@ -253,4 +265,17 @@ test('retrieved body completeness is labeled and Markdown whitespace remains vis
   assert.match(card, /displayedAnswer\.completeness === 'unconfirmed'/);
   assert.match(card, /Bridge応答には切詰め情報がない/);
   assert.match(styles, /\.codex-bridge-answer-text[^{]*\{[^}]*white-space:\s*pre-wrap/s);
+});
+
+test('C欄はタイトル・日時・確認状態を縦に並べ、確認操作と自動反映説明を狭幅でも分ける', async () => {
+  const [card, styles, phaseStyles] = await Promise.all([
+    readFile(cardPath, 'utf8'), readFile(stylePath, 'utf8'),
+    readFile(fileURLToPath(new URL('../src/content/panel-phase6.css', import.meta.url)), 'utf8'),
+  ]);
+  assert.match(card, /className="codex-bridge-notification-actions"/);
+  assert.match(card, /className="codex-bridge-notification-content"/);
+  assert.match(styles, /\.codex-bridge-notification-content\s*\{[^}]*display:\s*grid/s);
+  assert.match(phaseStyles, /\.codex-bridge-auto-reflect-control label\s*\{[^}]*gap:\s*8px/s);
+  assert.match(phaseStyles, /\.codex-bridge-auto-reflect-control > small\s*\{[^}]*margin-left:\s*22px/s);
+  assert.match(phaseStyles, /\.codex-bridge-notification-actions\s*\{[^}]*flex-wrap:\s*wrap/s);
 });

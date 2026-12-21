@@ -3,6 +3,7 @@ import type { CodexBridgeThreadListMode } from './codexbridge-request-tracker.ts
 import { CodexBridgeSelectedThreadDetails } from './CodexBridgeSelectedThreadDetails.tsx';
 import { CodexBridgeThreadModePicker } from './CodexBridgeThreadModePicker.tsx';
 import { CodexBridgeProjectFolderFilter } from './CodexBridgeProjectFolderFilter.tsx';
+import type { CodexBridgeWatchRowActions } from './codexbridge-watch-row-state.ts';
 
 export type CodexBridgeConnectionState = 'loading' | 'connected' | 'error';
 
@@ -24,6 +25,7 @@ export type CodexBridgeThreadListViewModel = Readonly<{
   selectedListRow: CodexBridgeThread | null;
   statusBusy: boolean;
   statusError: string;
+  watch: CodexBridgeWatchRowActions;
 }>;
 
 type Props = Readonly<{
@@ -44,7 +46,8 @@ export function CodexBridgeThreadListPanel({
 }: Props) {
   const { connection, connectionMessage, targets, targetId, threads, nextCursor, threadsLoaded, threadsBusy,
     threadsError, listMode, selected, selectedMissing, selectedStatus, selectedTargetName, selectedListRow,
-    statusBusy, statusError } = model;
+    statusBusy, statusError, watch } = model;
+  const selectedTarget = targets.find((target) => target.id === targetId);
 
   return (
     <section className="phase6-card phase6-card-a" aria-label="スレッド一覧">
@@ -58,7 +61,8 @@ export function CodexBridgeThreadListPanel({
       {targets.length > 0 && (
         <label className="codex-bridge-target">
           対象マシン
-          <select value={targetId} onChange={(event) => onTargetChange(event.currentTarget.value)}>
+          <select value={targetId} title={selectedTarget?.name ?? '対象マシン'}
+            onChange={(event) => onTargetChange(event.currentTarget.value)}>
             {targets.map((target) => (
               <option key={target.id} value={target.id}>
                 {target.name} · {target.available === true ? '利用可能' : target.available === false ? '利用不可' : '利用状態不明'}
@@ -85,7 +89,7 @@ export function CodexBridgeThreadListPanel({
             {listMode === 'running' ? 'Bridgeが返した実行中threadはありません。' : 'この通常一覧ページにthreadはありません。'}
           </p>}
           <CodexBridgeProjectFolderFilter threads={threadsLoaded ? threads : []} selected={selected}
-            currentProjectId={currentProjectId} onSelectThread={onSelectThread} />
+            currentProjectId={currentProjectId} onSelectThread={onSelectThread} watch={watch} />
           {selected && <CodexBridgeSelectedThreadDetails selected={selected} targetName={selectedTargetName}
             row={selectedListRow} status={selectedStatus} missing={selectedMissing} listError={threadsError}
             connectionError={connection === 'error'} listBusy={threadsBusy} listLoaded={threadsLoaded}

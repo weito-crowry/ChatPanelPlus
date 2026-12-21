@@ -24,8 +24,6 @@ export type CodexBridgeWatchPanelBodyModel = Readonly<{
   selectedWatch: CodexBridgeWatchSnapshot | null;
   busyKey: string;
   listAvailable: boolean;
-  startDisabledReason: string;
-  startReasonId: string;
   listLoading: boolean;
   listIsCurrent: boolean;
   listFailure: CodexBridgeWatchListFailureReason | 'runtime-unavailable' | null;
@@ -54,7 +52,6 @@ export type CodexBridgeWatchPanelBodyModel = Readonly<{
 type Props = Readonly<{
   model: CodexBridgeWatchPanelBodyModel;
   actions: Readonly<{
-    start: () => void;
     stop: (item: CodexBridgeWatchSnapshot) => void;
     retry: () => void;
     selectWatch: (item: CodexBridgeWatchSnapshot) => void;
@@ -84,16 +81,7 @@ export function CodexBridgeWatchPanelBody({ model, actions }: Props) {
             disabled={!model.listAvailable || model.busyKey !== ''}>
             {model.busyKey === `stop:${model.selectedWatch.watchId}` ? '解除中…' : '選択threadの監視を解除'}
           </button>
-          : <>
-            <button type="button" className="codex-bridge-button" onClick={actions.start}
-              disabled={model.startDisabledReason !== ''} aria-describedby={model.startDisabledReason ? model.startReasonId : undefined}
-              title={model.startDisabledReason || '選択threadの監視を開始'}>
-              {model.busyKey.startsWith('start:') ? '登録中…' : '選択threadの監視を開始'}
-            </button>
-            {model.startDisabledReason && <small id={model.startReasonId} className="codex-bridge-note" role="status">
-              {model.startDisabledReason}
-            </small>}
-          </>}
+          : <p className="codex-bridge-note">{model.selected ? '選択threadは監視対象ではありません。' : 'A欄でthreadを選択すると状態を確認できます。'}</p>}
         {model.listLoading && <p className="codex-bridge-empty" role="status">監視一覧を読み込み中…</p>}
         <CodexBridgeWatchListStatus failure={model.listFailure} hasSnapshot={model.listIsCurrent}
           lastSuccessAt={model.listSnapshotAt} connectionKnown={Boolean(model.currentConnectionId)} loading={model.listLoading}
@@ -102,7 +90,7 @@ export function CodexBridgeWatchPanelBody({ model, actions }: Props) {
         {model.watchStartError && <p className="codex-bridge-error" role="alert">{model.watchStartError}</p>}
         {model.watchMessage && <p className="codex-bridge-note" role="status">{model.watchMessage}</p>}
         {model.currentItems.length === 0 && model.listIsCurrent && !model.listLoading && !model.listFailure
-          && <p className="codex-bridge-empty">監視対象はありません。threadを選んで明示的に開始してください。</p>}
+          && <p className="codex-bridge-empty">監視対象はありません。A欄のthread行から監視を開始してください。</p>}
         {model.currentItems.length > 0 && <CodexBridgeWatchList items={model.currentItems}
           currentConnectionId={model.currentConnectionId} selection={model.selected} threadCandidates={model.threadCandidates}
           busyKey={model.busyKey} actionsAvailable={model.listAvailable} onSelect={actions.selectWatch} onStop={actions.stop} />}

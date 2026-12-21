@@ -84,14 +84,13 @@ export function watchListFailureLabel(reason: CodexBridgeWatchListFailureReason 
 
 export function watchStartDisabledReason(input: Readonly<{
   busy: boolean; conversationValid: boolean; loading: boolean; listFailure: boolean;
-  connectionId: string | null; selected: boolean;
+  connectionId: string | null;
 }>): string {
   if (input.busy) return '監視操作を処理中です。';
   if (!input.conversationValid) return '会話IDを確認できません。会話ページの再読込後に再試行してください。';
   if (input.listFailure) return '監視一覧を確認できません。上の再試行を行ってください。';
   if (input.loading) return '監視一覧と接続IDを読み込み中です.';
   if (!input.connectionId) return 'Bridge接続IDが未取得です。接続状態を確認してください。';
-  if (!input.selected) return 'Aのスレッド一覧で対象を選択してください。';
   return '';
 }
 

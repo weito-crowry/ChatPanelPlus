@@ -186,8 +186,11 @@ function isMessage(value: unknown): value is CodexBridgeWatchMessage | CodexBrid
       && typeof value.correlationId === 'string' && /^[\w-]{1,96}$/.test(value.correlationId);
   }
   if (value.type === CODEX_BRIDGE_WATCH_START) {
-    return keys.length === 4 && keys.includes('targetId') && keys.includes('threadId') && keys.includes('conversationId')
+    const hasConnectionId = 'connectionId' in value;
+    return (hasConnectionId ? keys.length === 5 : keys.length === 4)
+      && keys.includes('targetId') && keys.includes('threadId') && keys.includes('conversationId')
       && isCodexBridgeWatchIdentifier(value.targetId) && isCodexBridgeWatchIdentifier(value.threadId)
+      && (!hasConnectionId || (isCodexBridgeWatchIdentifier(value.connectionId) && value.connectionId.length <= 96))
       && isConversationId(value.conversationId)
       && matchesTargetThread(value.targetId, value.threadId);
   }
@@ -332,7 +335,8 @@ export function createCodexBridgeThreadMonitorMessageHandler(options: CodexBridg
           ownerTabId: identity.tabId, ownerConversationId: identity.conversationId,
           ownerMuted: mute.muted, ownerMuteRevision: mute.revision,
         };
-        const result = await options.monitor.startWatch(message.targetId, message.threadId, owner);
+        const result = await options.monitor.startWatch(message.targetId, message.threadId, owner,
+          message.connectionId ? { expectedConnectionId: message.connectionId } : undefined);
         if (!result.ok) return result;
         return { ok: true, data: { item: result.item, created: result.created, transferred: result.transferred } };
       }

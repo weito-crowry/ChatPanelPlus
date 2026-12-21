@@ -105,6 +105,14 @@ function harness(options: {
   };
 }
 
+test('manual watch rejects a request when the displayed connection has changed', async () => {
+  const h = harness();
+  const result = await h.monitor.startWatch('target-1', 'thread-1', undefined, { expectedConnectionId: 'connection-B' });
+  assert.deepEqual(result, { ok: false, reason: 'connection-changed' });
+  assert.equal(h.calls, 0);
+  assert.equal(h.alarms.active, false);
+});
+
 test('watch registration captures baseline once, deduplicates, persists, and clears the alarm after the final unwatch', async () => {
   const h = harness();
   const started = await h.monitor.startWatch('target-1', 'thread-1');

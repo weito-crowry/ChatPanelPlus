@@ -62,11 +62,15 @@
 .panel-bridge-details[hidden] { display: none; }
 .phase6-bridge-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; font-size: 12px; }
 .phase6-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--border-light, #d9dadd); border-radius: 12px; background: var(--main-surface-secondary, #f8f9fb); }
+.phase6-card-a, .phase6-card-b, .phase6-card-c { min-width: 0; }
 .phase6-card h2 { margin: 0; font-size: 13px; }
 .phase6-card-a .codex-bridge-heading { align-items: flex-start; }
 .phase6-card-a .codex-bridge-target { min-width: 0; }
 .phase6-card-a .codex-bridge-actions { flex-wrap: wrap; justify-content: flex-start; }
 .phase6-card-a .codex-bridge-thread-list { max-height: 250px; }
+.phase6-thread-row { display: flex; align-items: stretch; gap: 5px; min-width: 0; }
+.phase6-thread-row .codex-bridge-thread { flex: 1 1 auto; width: auto; min-width: 0; }
+.phase6-thread-watch-start { flex: 0 0 auto; min-width: 68px; padding-inline: 6px; font-size: 11px; white-space: nowrap; }
 .phase6-thread-label { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .phase6-thread-state { display: flex; align-items: center; gap: 4px; color: var(--text-secondary, #565869); }
 .phase6-thread-state.is-running { color: #188f69; }
@@ -84,7 +88,13 @@
 .codex-bridge-auto-watch strong { font-size: 12px; }
 .codex-bridge-auto-watch small, .codex-bridge-auto-watch p { overflow-wrap: anywhere; }
 .codex-bridge-watch .codex-bridge-heading, .codex-bridge-event-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.codex-bridge-event-heading { flex-wrap: wrap; }
+.codex-bridge-event-heading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.codex-bridge-notification-actions { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.codex-bridge-notification-actions .codex-bridge-button { flex: 1 1 130px; white-space: normal; }
+.codex-bridge-auto-reflect-control { display: grid; gap: 5px; min-width: 0; padding: 2px 0; }
+.codex-bridge-auto-reflect-control label { display: flex; align-items: flex-start; gap: 8px; min-width: 0; line-height: 1.45; }
+.codex-bridge-auto-reflect-control input { flex: 0 0 auto; margin: 3px 0 0; accent-color: #3157a4; }
+.codex-bridge-auto-reflect-control > small { display: block; margin-left: 22px; line-height: 1.45; overflow-wrap: anywhere; }
 .codex-bridge-watch-list, .codex-bridge-event-list { max-height: 250px; }
 .codex-bridge-watch-item { background: var(--main-surface-primary, #fff); }
 .codex-bridge-event-item { padding-bottom: 4px; background: var(--main-surface-primary, #fff); }
