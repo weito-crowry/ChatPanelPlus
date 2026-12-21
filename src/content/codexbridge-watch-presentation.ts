@@ -173,6 +173,7 @@ export function finalAnswerLabel(result: CodexBridgeFinalAnswerResult): string {
       'turn-not-found': '指定turnを履歴内で確認できません。履歴応答の切り詰め情報がないため不完全です。',
       'multiple-matching-turns': '指定turnの候補が複数あり、回答を特定できません。',
       'multiple-final-answers': '最終回答候補が複数あり、本文を選べません。',
+      multiple_final_answers: '最終回答候補が複数あり、本文を選べません。',
       item_id_content_collision: '同じ回答itemに異なる内容が記録されており、結果を確認できません。',
       terminal_status_conflict: 'turnの終了状態が競合しているため、結果を確認できません。',
       final_answer_too_large: '最終回答が上限を超えたため、本文を取得できません。',

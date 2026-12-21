@@ -112,7 +112,7 @@ test('append直前の最新templateを使い、設定read失敗・不正時は�
   }
 });
 
-test('pendingのみ最大2回retryし、未確定・不完全・取得失敗は挿入しない', async () => {
+test('pendingは最大2回retryし、未確定・不完全・恒久取得失敗は挿入しない', async () => {
   const pending = reflector({ read: async () => ({ ok: true, data: { status: 'pending' } }) });
   await pending.instance.receive(event('pending'), true);
   assert.equal(pending.reads.length, 3);
@@ -122,14 +122,63 @@ test('pendingのみ最大2回retryし、未確定・不完全・取得失敗は�
 
   for (const [eventId, data] of [
     ['unconfirmed', { status: 'retrieved', completeness: 'unconfirmed', text: 'no' }],
-    ['incomplete', { status: 'incomplete', reason: 'partial_response', completeness: 'unconfirmed' }],
+    ['incomplete', { status: 'incomplete', reason: 'multiple_final_answers', completeness: 'unconfirmed' }],
+    ['terminal-conflict', { status: 'incomplete', reason: 'terminal_status_conflict', completeness: 'unconfirmed' }],
     ['failed', { status: 'failed', reason: 'connection-changed' }],
+    ['protocol-error', { status: 'failed', reason: 'protocol-error' }],
     ['no-answer', { status: 'no-final-answer', completeness: 'unconfirmed' }],
   ] as const) {
     const h = reflector({ read: async () => ({ ok: true, data }) });
     await h.instance.receive(event(eventId), true);
     assert.deepEqual(h.inserted, [], eventId);
+    assert.equal(h.reads.length, 1, eventId);
+    assert.deepEqual(h.waits, [], eventId);
   }
+});
+
+test('temporary Bridge read failures retry at most twice and a recovered answer is appended once', async () => {
+  for (const [eventId, failure] of [
+    ['timeout', { status: 'failed', reason: 'timeout' }],
+    ['disconnected', { status: 'failed', reason: 'disconnected' }],
+    ['storage-unavailable', { status: 'unavailable', reason: 'storage_unavailable' }],
+    ['remote-unavailable', { status: 'unavailable', reason: 'remote_target_unavailable' }],
+  ] as const) {
+    let attempts = 0;
+    const h = reflector({ read: async () => {
+      attempts += 1;
+      return { ok: true, data: attempts === 1 ? failure : {
+        status: 'retrieved', completeness: 'confirmed', text: `answer:${eventId}`,
+      } };
+    } });
+
+    assert.equal(await h.instance.receive(event(eventId), true), true);
+    assert.equal(await h.instance.receive(event(eventId), true), false);
+    assert.equal(h.reads.length, 2, eventId);
+    assert.deepEqual(h.waits, [250], eventId);
+    assert.deepEqual(h.inserted, [`answer:${eventId}`], eventId);
+    assert.deepEqual(h.outcomes, [{ eventId, result: { status: 'reflected' } }], eventId);
+  }
+
+  let attempts = 0;
+  const interruptedRead = reflector({ read: async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error('temporary runtime response loss');
+    return { ok: true, data: { status: 'retrieved', completeness: 'confirmed', text: 'answer:recovered-runtime' } };
+  } });
+  await interruptedRead.instance.receive(event('recovered-runtime'), true);
+  assert.equal(interruptedRead.reads.length, 2);
+  assert.deepEqual(interruptedRead.waits, [250]);
+  assert.deepEqual(interruptedRead.inserted, ['answer:recovered-runtime']);
+});
+
+test('persistent temporary Bridge read failure stops after the existing retry limit without inserting', async () => {
+  const h = reflector({ read: async () => ({ ok: true, data: { status: 'failed', reason: 'http-error' } }) });
+  await h.instance.receive(event('persistent-http-error'), true);
+
+  assert.equal(h.reads.length, 3);
+  assert.deepEqual(h.waits, [250, 500]);
+  assert.deepEqual(h.inserted, []);
+  assert.deepEqual(h.outcomes[0]?.result, { status: 'not-reflected', reason: 'retrieval-failed' });
 });
 
 test('取得中に会話route/設定が変われば挿入せず、同一会話の複数eventは順番に処理する', async () => {

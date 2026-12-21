@@ -14,6 +14,15 @@ test('confirmed final-answer result is retained and shown as confirmed', () => {
   assert.doesNotMatch(finalAnswerLabel(result), /未確認/);
 });
 
+test('Bridge APIのsnake_case multiple_final_answersを具体的な理由として表示する', () => {
+  const result = parseCodexBridgeFinalAnswer({ ok: true, data: {
+    status: 'incomplete', reason: 'multiple_final_answers', completeness: 'unconfirmed',
+  } });
+
+  assert.deepEqual(result, { status: 'incomplete', reason: 'multiple_final_answers', completeness: 'unconfirmed' });
+  assert.equal(finalAnswerLabel(result), '最終回答候補が複数あり、本文を選べません。');
+});
+
 test('new Bridge statuses preserve safe reason internally but UI never echoes the raw reason', () => {
   for (const [status, reason] of [
     ['pending', 'turn_terminal_not_observed'],
