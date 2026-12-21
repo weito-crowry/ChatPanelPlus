@@ -35,7 +35,6 @@ const event: CodexBridgeTerminalEvent = {
   notificationState: 'played', notificationReason: null,
   ownerTabId: 4, ownerConversationId: 'test', ownerMuted: false, ownerMuteRevision: 0,
 };
-
 function handlerFixture(connectionId = item.connectionId, sourceItems: readonly CodexBridgeWatchSnapshot[] = [item],
   sourceEvents: readonly CodexBridgeTerminalEvent[] = [event], startTransferred = false, includeAuto = false,
   changeConnectionAfterRead = false, removeEventAfterRead = false,
@@ -47,8 +46,8 @@ function handlerFixture(connectionId = item.connectionId, sourceItems: readonly 
   let finalAnswerRead = false;
   let accessIsCurrent = true;
   const monitor = {
-    async startWatch(targetId: string, threadId: string, owner: CodexBridgeWatchOwnerMute) {
-      calls.push(`start:${targetId}:${threadId}`);
+    async startWatch(targetId: string, threadId: string, owner: CodexBridgeWatchOwnerMute, registration?: { expectedConnectionId?: string }) {
+      calls.push(`start:${targetId}:${threadId}${registration?.expectedConnectionId ? `:${registration.expectedConnectionId}` : ''}`);
       requestedOwners.push(owner);
       return { ok: true as const, item: startTransferred ? { ...item, ...owner } : item,
         created: !startTransferred, transferred: startTransferred };
@@ -170,16 +169,17 @@ test('only top-level ChatGPT senders can use the typed watch messages', async ()
   assert.deepEqual(await handle({
     type: CODEX_BRIDGE_WATCH_START, targetId: 'target-1', threadId: 'target-2::thread-1',
   }, trustedSender), { ok: false, reason: 'invalid-request' });
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_START, targetId: 'target-1', threadId: 'thread-1', conversationId: 'test', connectionId: ' ' }, trustedSender), { ok: false, reason: 'invalid-request' });
+  assert.deepEqual(await handle({ type: CODEX_BRIDGE_WATCH_START, targetId: 'target-1', threadId: 'thread-1', conversationId: 'test', extra: true }, trustedSender), { ok: false, reason: 'invalid-request' });
   assert.deepEqual(calls, []);
 });
-
 test('manual watch claims the verified conversation owner and distinguishes active owner from recovery', async () => {
   const current = handlerFixture(item.connectionId, [item], [event], false, true);
   assert.deepEqual(await current.handle({ type: CODEX_BRIDGE_WATCH_START, targetId: item.targetId,
-    threadId: item.threadId, conversationId: 'test' }, trustedSender), {
+    threadId: item.threadId, conversationId: 'test', connectionId: item.connectionId }, trustedSender), {
     ok: true, data: { item, created: true, transferred: false },
   });
-  assert.deepEqual(current.calls, ['auto:claim:target-1:test:4', 'start:target-1:thread-1']);
+  assert.deepEqual(current.calls, ['auto:claim:target-1:test:4', `start:target-1:thread-1:${item.connectionId}`]);
 
   const competing = handlerFixture(item.connectionId, [item], [event], false, true,
     false, false, 'other-tab');

@@ -71,7 +71,9 @@ test('Bridge詳細の順序はthread一覧、監視登録、終了通知を保�
   assert.ok(threadListIndex >= 0);
   assert.ok(watchListIndex >= 0);
   assert.ok(notifications.indexOf('className="codex-bridge-event-list"') >= 0);
-  assert.match(watchBody, /選択threadの監視を開始/);
+  assert.match(filter, /className=\{?[^\n]*phase6-thread-watch-start/);
+  assert.match(filter, /watch\.start\(thread\)/);
+  assert.doesNotMatch(watchBody, /選択threadの監視を開始/);
   assert.match(watchBody, /選択threadの監視を解除/);
   assert.match(notifications, /会話通知一覧/);
   assert.match(notifications, /未確認通知を確認/);

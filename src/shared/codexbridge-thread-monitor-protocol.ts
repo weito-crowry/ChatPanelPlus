@@ -227,7 +227,7 @@ export type CodexBridgeWatchSnapshot = Readonly<{
 }>;
 
 export type CodexBridgeWatchMessage =
-  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_START; targetId: string; threadId: string; conversationId: string }>
+  | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_START; targetId: string; threadId: string; conversationId: string; connectionId?: string }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_STOP; connectionId: string; targetId: string; threadId: string; conversationId: string }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_LIST; conversationId: string }>
   | Readonly<{ type: typeof CODEX_BRIDGE_WATCH_READ; connectionId: string; targetId: string; threadId: string; conversationId: string }>

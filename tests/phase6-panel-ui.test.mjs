@@ -63,7 +63,7 @@ test('A/B/Cカードは既存のowner・ACK・最終回答契約を保つ', asyn
   assert.match(notifications, /onAcknowledge\(snapshot\)/);
   assert.match(watch, /CODEX_BRIDGE_WATCH_READ_FINAL_ANSWER/);
   assert.match(watch, /event\.ownerConversationId !== currentConversationId/);
-  assert.match(watchBody, /選択threadの監視を開始/);
+  assert.doesNotMatch(watchBody, /選択threadの監視を開始/);
   assert.match(watchBody, /選択threadの監視を解除/);
   assert.match(notifications, /未確認通知を確認/);
   assert.match(notifications, /ChatGPT入力欄へ挿入/);

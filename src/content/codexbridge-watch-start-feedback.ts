@@ -1,5 +1,6 @@
 export type CodexBridgeWatchStartIdentity = Readonly<{
   conversationId: string;
+  connectionId: string;
   targetId: string;
   threadId: string;
 }>;
@@ -7,10 +8,11 @@ export type CodexBridgeWatchStartIdentity = Readonly<{
 export type CodexBridgeWatchStartTicket = CodexBridgeWatchStartIdentity & Readonly<{ generation: number }>;
 
 export function currentCodexBridgeWatchStartIdentity(
-  selected: Readonly<{ targetId: string; threadId: string }> | null,
+  thread: Readonly<{ targetId: string; threadId: string }> | null,
   conversationId: string | null,
+  connectionId: string | null,
 ): CodexBridgeWatchStartIdentity | null {
-  return selected && conversationId ? { ...selected, conversationId } : null;
+  return thread && conversationId && connectionId ? { ...thread, conversationId, connectionId } : null;
 }
 
 export function codexBridgeWatchStartFailureLabel(reason: unknown): string {
@@ -31,7 +33,8 @@ export class CodexBridgeWatchStartFeedback {
 
   isCurrent(ticket: CodexBridgeWatchStartTicket, identity: CodexBridgeWatchStartIdentity | null): boolean {
     return ticket.generation === this.generation && identity?.conversationId === ticket.conversationId
-      && identity.targetId === ticket.targetId && identity.threadId === ticket.threadId;
+      && identity.connectionId === ticket.connectionId && identity.targetId === ticket.targetId
+      && identity.threadId === ticket.threadId;
   }
 
   recordFailure(ticket: CodexBridgeWatchStartTicket, identity: CodexBridgeWatchStartIdentity | null): boolean {

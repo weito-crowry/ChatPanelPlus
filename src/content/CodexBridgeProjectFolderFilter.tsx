@@ -14,6 +14,7 @@ import {
 import type { CodexBridgeThread } from '../shared/codexbridge-mcp-protocol.ts';
 import { isProjectId } from '../shared/project-route.ts';
 import { classifyCodexBridgeThreadActivity } from './codexbridge-thread-order.ts';
+import { codexBridgeWatchRowState, type CodexBridgeWatchRowActions } from './codexbridge-watch-row-state.ts';
 
 type ProjectChoice = Readonly<{ id: string; label: string }>;
 
@@ -22,11 +23,13 @@ export function CodexBridgeProjectFolderFilter({
   selected,
   currentProjectId,
   onSelectThread,
+  watch,
 }: Readonly<{
   threads: readonly CodexBridgeThread[];
   selected: CodexBridgeThread | null;
   currentProjectId?: string | null;
   onSelectThread: (thread: CodexBridgeThread) => void;
+  watch: CodexBridgeWatchRowActions;
 }>) {
   const [namesState, setNamesState] = useState<ProjectNamesState>({ names: {}, automaticNames: {}, manualNames: {}, projectIds: [] });
   const [patternsByProject, setPatternsByProject] = useState<Readonly<Record<string, readonly string[]>>>({});
@@ -83,7 +86,8 @@ export function CodexBridgeProjectFolderFilter({
       <div className="codex-bridge-project-filter">
         <label>
           プロジェクト
-          <select aria-label="プロジェクト別スレッド絞り込み" value={projectId} onChange={(event) => setProjectId(event.currentTarget.value)}>
+          <select aria-label="プロジェクト別スレッド絞り込み" title={selectedProject?.label ?? 'プロジェクト別スレッド絞り込み'}
+            value={projectId} onChange={(event) => setProjectId(event.currentTarget.value)}>
             <option value="">すべて</option>
             {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           </select>
@@ -110,15 +114,32 @@ export function CodexBridgeProjectFolderFilter({
               : rawState === 'not_loaded' ? '未読込' : rawState === 'unknown' ? '不明'
                 : rawState || '不明（未取得）';
             const idDescription = `project-filter-thread-id-${index}`;
+            const watchState = codexBridgeWatchRowState({
+              connectionId: watch.connectionId, targetId: thread.targetId, threadId: thread.id,
+              ownerConversationId: watch.ownerConversationId, items: watch.items, busyKey: watch.busyKey,
+              disabledReason: watch.disabledReason,
+            });
+            const watchLabel = watchState.status === 'registering' ? '登録中…'
+              : watchState.status === 'watching' ? '監視済み' : '監視開始';
             return (
               <li key={`${thread.targetId}:${thread.id}`}>
-                <button type="button" title={thread.id} aria-describedby={idDescription}
-                  className={`codex-bridge-thread${isSelected ? ' is-selected' : ''}`} onClick={() => onSelectThread(thread)}>
-                  <span className="phase6-thread-label">{thread.title?.trim() || thread.preview?.trim() || 'タイトル未取得'}</span>
-                  <small className={`phase6-thread-state is-${activity}`}>
-                    <span aria-hidden="true">{activity === 'running' ? '●' : activity === 'estimated' ? '◌' : '○'}</span> {label}
-                  </small>
-                </button>
+                <div className="phase6-thread-row">
+                  <button type="button" title={thread.id} aria-describedby={idDescription}
+                    className={`codex-bridge-thread${isSelected ? ' is-selected' : ''}`} onClick={() => onSelectThread(thread)}>
+                    <span className="phase6-thread-label">{thread.title?.trim() || thread.preview?.trim() || 'タイトル未取得'}</span>
+                    <small className={`phase6-thread-state is-${activity}`}>
+                      <span aria-hidden="true">{activity === 'running' ? '●' : activity === 'estimated' ? '◌' : '○'}</span> {label}
+                    </small>
+                  </button>
+                  <button type="button" className="codex-bridge-button phase6-thread-watch-start"
+                    disabled={watchState.status !== 'ready'} aria-describedby={idDescription}
+                    aria-label={`${watchLabel}: ${thread.title?.trim() || thread.preview?.trim() || thread.id}`}
+                    title={watchState.status === 'watching' ? 'この会話で監視中です。'
+                      : watchState.disabledReason || `このthreadの監視を開始（${thread.id}）`}
+                    onClick={() => watch.start(thread)}>
+                    {watchLabel}
+                  </button>
+                </div>
                 <span id={idDescription} className="phase6-sr-only">スレッドID：{thread.id}</span>
               </li>
             );

@@ -45,16 +45,18 @@ export function CodexBridgeNotificationCard({
     <section className="phase6-card phase6-card-c" aria-label="通知・最終回答">
       <div className="codex-bridge-event-heading">
         <h2>C 通知・最終回答</h2>
-        <button type="button" className="codex-bridge-button"
-          onClick={() => { if (snapshot && onAcknowledge) void onAcknowledge(snapshot); }}
-          disabled={notificationStatus !== 'ready' || notificationOperationBusy || busyKey !== ''
-            || !onAcknowledge || !notifications.some((notification) => !notification.acknowledgedAt)}>
-          {notificationOperationBusy ? '確認中…' : '未確認通知を確認'}
-        </button>
-        <button type="button" className="codex-bridge-button" onClick={onClear}
-          disabled={notificationStatus !== 'ready' || busyKey !== '' || notifications.length === 0}>
-          {busyKey === 'clear' ? '削除中…' : '通知をクリア'}
-        </button>
+        <div className="codex-bridge-notification-actions">
+          <button type="button" className="codex-bridge-button"
+            onClick={() => { if (snapshot && onAcknowledge) void onAcknowledge(snapshot); }}
+            disabled={notificationStatus !== 'ready' || notificationOperationBusy || busyKey !== ''
+              || !onAcknowledge || !notifications.some((notification) => !notification.acknowledgedAt)}>
+            {notificationOperationBusy ? '確認中…' : '未確認通知を確認'}
+          </button>
+          <button type="button" className="codex-bridge-button" onClick={onClear}
+            disabled={notificationStatus !== 'ready' || busyKey !== '' || notifications.length === 0}>
+            {busyKey === 'clear' ? '削除中…' : '通知をクリア'}
+          </button>
+        </div>
       </div>
       <CodexBridgeTerminalAnswerAutoReflectControl conversationId={conversationId} />
       {operationMessage && <p className="codex-bridge-note" role="status">{operationMessage}</p>}
@@ -68,9 +70,11 @@ export function CodexBridgeNotificationCard({
       {notifications.length > 0 && <ul className="codex-bridge-event-list" aria-label="会話通知一覧">
         {notifications.map((notification) => notification.source === 'chatgpt'
           ? <li className="codex-bridge-event-item" key={notification.notificationId}>
-            <strong>ChatGPT · {notification.title}</strong>
-            <small>完了: {dateLabel(notification.completedAt)}</small>
-            <small>{notification.acknowledgedAt ? 'ユーザー確認済み' : '未確認の回答完了通知'}</small>
+            <div className="codex-bridge-notification-content">
+              <strong>ChatGPT · {notification.title}</strong>
+              <small>完了: {dateLabel(notification.completedAt)}</small>
+              <small>{notification.acknowledgedAt ? 'ユーザー確認済み' : '未確認の回答完了通知'}</small>
+            </div>
           </li>
           : <li key={notification.notificationId} className="codex-bridge-event-item">
             <button type="button" className="codex-bridge-event-select" aria-pressed={notification.event.eventId === selectedEventId}

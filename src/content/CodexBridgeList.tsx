@@ -30,9 +30,9 @@ import type { PanelRefreshReadResult } from './panel-refresh-coordinator.ts';
 import { panelReadFailure, panelReadFailureFromException } from './panel-refresh-outcome.ts';
 import { ManualReadSuppression } from './codexbridge-manual-read-suppression.ts';
 import type { CodexBridgeListProps } from './codexbridge-list-props.ts';
+import type { CodexBridgeWatchRowActions } from './codexbridge-watch-row-state.ts';
 
 type ConnectionState = CodexBridgeConnectionState;
-
 export function CodexBridgeList({
   foregroundEnabled = true,
   conversationId = null,
@@ -435,44 +435,44 @@ export function CodexBridgeList({
   const selectedTarget = selected ? targets.find((target) => target.id === selected.targetId) : null;
   const selectedListRow = selected && threadsLoaded && !selectedMissing ? selected : null;
   const displayedThreads = sortCodexBridgeThreadsByActivity(threads);
-
+  const renderThreadList = (watch: CodexBridgeWatchRowActions) => <CodexBridgeThreadListPanel
+    model={{ connection, connectionMessage, targets, targetId, threads: displayedThreads, nextCursor, threadsLoaded,
+      threadsBusy, threadsError, listMode, selected, selectedMissing, selectedStatus, selectedTargetName: selectedTarget?.name ?? null,
+      selectedListRow, statusBusy, statusError, watch }}
+    currentProjectId={currentProjectId}
+    onRefreshTargets={() => { void refreshTargets(); }}
+    onTargetChange={(value) => {
+      targetIdRef.current = value;
+      requestTracker.current?.selectTarget(value); terminalRefresh.current.clearPending();
+      invalidateRunningSummary('loading', value || null);
+      setTargetId(value);
+      resetThreadList();
+      updateSelected(null);
+      setSelectedMissing(false);
+      setStatus(null);
+      setStatusBusy(false);
+      setStatusError('');
+    }}
+    onRefreshThreads={() => {
+      void loadThreads(false, true, undefined, { refresh: 'force', priority: 'manual' });
+      if (listMode === 'normal') void loadRunningSummary(targetIdRef.current, undefined, 'manual', true);
+    }}
+    onLoadMore={() => { void loadThreads(true); }}
+    onChangeMode={changeListMode}
+    onSelectThread={(thread) => {
+      requestTracker.current?.selectThread(thread.targetId, thread.id);
+      updateSelected(thread);
+      setSelectedMissing(false);
+      setStatus(null);
+      setStatusBusy(false);
+      setStatusError('');
+    }}
+    onCheckStatus={() => { void checkSelectedStatus(); }}
+  />;
   return (
     <section className="codex-bridge phase6-bridge-columns" aria-label="CodexBridge詳細">
-      <CodexBridgeThreadListPanel
-        model={{ connection, connectionMessage, targets, targetId, threads: displayedThreads, nextCursor, threadsLoaded,
-          threadsBusy, threadsError, listMode, selected, selectedMissing, selectedStatus, selectedTargetName: selectedTarget?.name ?? null,
-          selectedListRow, statusBusy, statusError }}
-        currentProjectId={currentProjectId}
-        onRefreshTargets={() => { void refreshTargets(); }}
-        onTargetChange={(value) => {
-          targetIdRef.current = value;
-          requestTracker.current?.selectTarget(value); terminalRefresh.current.clearPending();
-          invalidateRunningSummary('loading', value || null);
-          setTargetId(value);
-          resetThreadList();
-          updateSelected(null);
-          setSelectedMissing(false);
-          setStatus(null);
-          setStatusBusy(false);
-          setStatusError('');
-        }}
-        onRefreshThreads={() => {
-          void loadThreads(false, true, undefined, { refresh: 'force', priority: 'manual' });
-          if (listMode === 'normal') void loadRunningSummary(targetIdRef.current, undefined, 'manual', true);
-        }}
-        onLoadMore={() => { void loadThreads(true); }}
-        onChangeMode={changeListMode}
-        onSelectThread={(thread) => {
-          requestTracker.current?.selectThread(thread.targetId, thread.id);
-          updateSelected(thread);
-          setSelectedMissing(false);
-          setStatus(null);
-          setStatusBusy(false);
-          setStatusError('');
-        }}
-        onCheckStatus={() => { void checkSelectedStatus(); }}
-      />
       <CodexBridgeWatchPanel
+        renderThreadList={renderThreadList}
         selected={selected ? { targetId: selected.targetId, threadId: selected.id } : null}
         target={targets.find((target) => target.id === targetId) ?? null}
         watchFeedbackResetToken={watchFeedbackResetToken}

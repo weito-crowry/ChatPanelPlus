@@ -12,6 +12,9 @@
 .codex-bridge-event-heading span { color: var(--text-secondary, #565869); font-size: 11px; }
 .codex-bridge-event-list { display: grid; gap: 5px; max-height: 190px; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .codex-bridge-event-item { min-width: 0; border: 1px solid var(--border-light, #d9dadd); border-radius: 7px; overflow-wrap: anywhere; }
+.codex-bridge-notification-content { display: grid; gap: 3px; min-width: 0; padding: 7px; }
+.codex-bridge-notification-content strong, .codex-bridge-notification-content small { display: block; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; }
+.codex-bridge-notification-content small { color: var(--text-secondary, #565869); }
 .codex-bridge-event-select { display: grid; width: 100%; gap: 2px; padding: 6px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .codex-bridge-event-select[aria-pressed="true"] { background: var(--main-surface-secondary, #f1f1f3); }
 .codex-bridge-event-select small, .codex-bridge-final-answer .codex-bridge-note { color: var(--text-secondary, #565869); overflow-wrap: anywhere; }
