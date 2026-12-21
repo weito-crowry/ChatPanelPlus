@@ -89,3 +89,10 @@ Chrome実機受入: **主要正常系PASS（部分受入）／残項目NOT_RUN**
 4. 通知ACKを押さない通常系、近接した複数event、owner tab/leaseの復帰も確認する。会話本文やevent IDは記録せず、ACKのタイミング・C欄状態・追記回数だけを記録する。
 
 この追記は実装上確認できた競合と自動検証を記録するもので、ユーザー報告の実機原因が一致したことを示さない。
+
+## Issue #58 挿入失敗の診断（2026-12-21）
+
+- `insertion-failed`だった場合に限り、C47結果へEditorの型付き失敗理由（`selection-invalid`、`edit-rejected`、`composer-changed`、`edit-unconfirmed`、`unexpected-error`等）または追記関数からの例外`append-threw`を保持し、C欄へ表示する。回答取得失敗と混同しない。
+- 最後のC47結果を`chrome.storage.local`の`codexBridgeTerminalAnswerAutoReflectLastDiagnosticV1`へ一件保存する。項目はschema version、時刻、結果分類、必要時の挿入失敗理由または処理段階だけで、回答本文、event ID、thread ID、conversation IDは含めない。
+- C47は挿入失敗を自動再試行しない。`edit-unconfirmed`は変更が確認できなかった結果なので、入力欄を確認せず同じ回答を再挿入しない。自動送信も行わない。
+- `#prompt-textarea`等の候補selectorはソース上維持する。Issue #58の観測では`insertion-failed`がselector自体の不在を示す分類ではないため、DOM候補を推測で変更しない。Chrome実機DOMと実際の挿入経路はユーザーが次回観測時に確認する。
