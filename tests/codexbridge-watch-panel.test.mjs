@@ -27,6 +27,18 @@ test('watch UI selects terminal events and fetches only after an explicit click'
   assert.match(source, /answerGeneration\.current/);
 });
 
+test('C欄は共通snapshotのChatGPT・Codex通知を1つの一覧に表示し、同じCodex event選択・ACKを保つ', async () => {
+  const [body, card] = await Promise.all([readFile(panelBodyPath, 'utf8'), readFile(cardPath, 'utf8')]);
+  assert.match(body, /notificationSnapshot=\{model\.notificationSnapshot\}/);
+  assert.doesNotMatch(body, /events=\{notificationEvents\}|notifications=\{/);
+  assert.match(card, /notificationSnapshot\?\.conversationId === conversationId/);
+  assert.match(card, /snapshot\?\.notifications \?\? \[\]/);
+  assert.match(card, /aria-label="会話通知一覧"/);
+  assert.match(card, /notifications\.map\(\(notification\)/);
+  assert.match(card, /selectCodexNotificationEvent\(notification, onSelectEvent\)/);
+  assert.match(card, /onAcknowledge\(snapshot\)/);
+});
+
 test('自動監視の技術情報は直近照合の理由・件数・時刻だけを表示し保存しない', async () => {
   const [source, diagnostics] = await Promise.all([
     readFile(autoWatchControlPath, 'utf8'), readFile(autoWatchDiagnosticsPath, 'utf8'),
@@ -99,8 +111,9 @@ test('C欄ACKはクリック時の共通snapshotを渡し、bounded batchで別�
   assert.match(source, /notificationSnapshot\?\.conversationId === ownerConversationId/);
   assert.match(source, /conversationIdFromPath\(window\.location\.pathname\) !== ownerConversationId/);
   assert.match(body, /onAcknowledge=\{actions\.acknowledge\}/);
-  assert.match(card, /onAcknowledge\(notificationSnapshot\)/);
-  const acknowledgeButtonStart = card.indexOf('onClick={() => { if (notificationSnapshot && onAcknowledge)');
+  assert.match(card, /onAcknowledge\(snapshot\)/);
+  const acknowledgeButtonStart = card.indexOf('onClick={() => { if (snapshot && onAcknowledge)');
+  assert.notEqual(acknowledgeButtonStart, -1);
   const acknowledgeButton = card.slice(acknowledgeButtonStart, card.indexOf('</button>', acknowledgeButtonStart));
   assert.doesNotMatch(acknowledgeButton, /listAvailable/);
   assert.match(hook, /acknowledgeSnapshot: useCallback\(\(snapshot\?: UnifiedConversationNotificationSnapshot\) => applySnapshotOperation\('ack', snapshot\)/);
@@ -225,7 +238,7 @@ test('retained or connection-mismatched data cannot launch stale operations', as
   assert.match(source, /if \(!listAvailable \|\| item\.connectionId !== currentConnectionId\) return/);
   assert.match(watchList, /disabled=\{!actionsAvailable \|\| !sameConnection\}/);
   assert.match(card, /disabled=\{notificationStatus !== 'ready' \|\| busyKey !== '' \|\| notifications\.length === 0\}/);
-  assert.match(card, /Codexの終了通知イベントは未取得です/);
+  assert.match(card, /会話通知snapshotを取得できませんでした/);
   assert.match(card, /disabled=\{!listAvailable \|\| answerBusy/);
   assert.match(card, /disabled=\{!listAvailable\}/);
   assert.match(answers, /if \(!options\.isCurrent\(event\)\) return/);

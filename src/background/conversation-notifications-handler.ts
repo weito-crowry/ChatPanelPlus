@@ -25,7 +25,8 @@ function unifiedSnapshot(conversationId: string, chatgpt: readonly ChatGPTComple
       status: event.acknowledgedAt ? 'acknowledged' as const : 'unacknowledged' as const,
       title: event.status, sourceIdentity: event.eventId,
       completedAt: event.detectedAt, acknowledgedAt: event.acknowledgedAt ?? null, event })),
-  ].sort((left, right) => right.completedAt.localeCompare(left.completedAt));
+  ].sort((left, right) => Number(left.acknowledgedAt !== null) - Number(right.acknowledgedAt !== null)
+    || Date.parse(right.completedAt) - Date.parse(left.completedAt));
   const unreadCodexEvents = codexEvents.filter((event) => !event.acknowledgedAt);
   const unreadThreads = new Set(unreadCodexEvents.map((event) => `${event.connectionId}\u0000${event.targetId}\u0000${event.threadId}`));
   return {

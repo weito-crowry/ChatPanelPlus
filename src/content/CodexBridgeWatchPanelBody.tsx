@@ -69,8 +69,6 @@ type Props = Readonly<{
 }>;
 
 export function CodexBridgeWatchPanelBody({ model, actions }: Props) {
-  const notificationEvents = model.notificationSnapshot?.notifications
-    .filter((notification) => notification.source === 'codex').map((notification) => notification.event) ?? [];
   return (
     <>
       <section className="codex-bridge-watch phase6-card phase6-card-b" aria-label="選択スレッド・監視中">
@@ -109,8 +107,7 @@ export function CodexBridgeWatchPanelBody({ model, actions }: Props) {
           currentConnectionId={model.currentConnectionId} selection={model.selected} threadCandidates={model.threadCandidates}
           busyKey={model.busyKey} actionsAvailable={model.listAvailable} onSelect={actions.selectWatch} onStop={actions.stop} />}
       </section>
-      <CodexBridgeNotificationCard conversationId={model.conversationId} events={notificationEvents}
-        notifications={model.notificationSnapshot?.notifications ?? []}
+      <CodexBridgeNotificationCard conversationId={model.conversationId}
         notificationStatus={model.notificationStatus}
         notificationSnapshot={model.notificationSnapshot} notificationOperationBusy={model.notificationOperationBusy}
         notificationError={model.notificationError}
