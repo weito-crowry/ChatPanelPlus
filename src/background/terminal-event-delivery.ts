@@ -11,7 +11,8 @@ type OwnerResolver = (identity: CodexBridgeOwnerIdentity) => Promise<CodexBridge
 type EventSender = (tabId: number, message: CodexBridgeTerminalEventSavedMessage) => Promise<unknown>;
 
 function isPending(event: CodexBridgeTerminalEvent): boolean {
-  return event.ownerDeliveryState === 'pending' && !event.acknowledgedAt
+  return event.ownerDeliveryState === 'pending'
+    && (!event.acknowledgedAt || event.ownerDeliveryAckIndependent === true)
     && isCodexBridgeWatchIdentifier(event.eventId) && Boolean(event.ownerConversationId)
     && Number.isFinite(Date.parse(event.detectedAt));
 }

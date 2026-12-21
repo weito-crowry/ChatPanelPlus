@@ -74,6 +74,8 @@ export type CodexBridgeTerminalEvent = Readonly<{
   ownerMuted?: boolean | null;
   ownerMuteRevision?: number;
   ownerDeliveryState?: CodexBridgeOwnerDeliveryState;
+  /** New owner deliveries are independent from notification ACK; absence retains the legacy ACK gate. */
+  ownerDeliveryAckIndependent?: true;
   acknowledgedAt?: string | null;
 }>;
 
@@ -325,6 +327,8 @@ export function isCodexBridgeTerminalEvent(value: unknown): value is CodexBridge
     || (typeof event.acknowledgedAt === 'string' && event.acknowledgedAt.length <= 40);
   const validOwnerDelivery = !('ownerDeliveryState' in event)
     || ['pending', 'requested', 'delivered', 'skipped'].includes(String(event.ownerDeliveryState));
+  const validOwnerDeliveryAckPolicy = !('ownerDeliveryAckIndependent' in event)
+    || event.ownerDeliveryAckIndependent === true;
   const hasWorkflowTerminal = ['taskKind', 'workflowId', 'runId', 'workflowLifecycle', 'businessStatus',
     'terminalEvidenceSource'].some((key) => key in event);
   const validWorkflowTerminal = !hasWorkflowTerminal || (event.taskKind === 'workflow_root'
@@ -334,7 +338,7 @@ export function isCodexBridgeTerminalEvent(value: unknown): value is CodexBridge
     && isWorkflowLifecycle(event.workflowLifecycle)
     && (event.businessStatus === null || isBoundedIdentifier(event.businessStatus, 80))
     && event.terminalEvidenceSource === 'persisted_workflow_run');
-  return validOwner && validAcknowledgement && validOwnerDelivery && validWorkflowTerminal
+  return validOwner && validAcknowledgement && validOwnerDelivery && validOwnerDeliveryAckPolicy && validWorkflowTerminal
     && typeof event.eventId === 'string' && event.eventId.length > 0 && event.eventId.length <= 96
     && typeof event.watchId === 'string' && event.watchId.length > 0 && event.watchId.length <= 96
     && isCodexBridgeWatchIdentifier(event.connectionId) && event.connectionId.length <= 96

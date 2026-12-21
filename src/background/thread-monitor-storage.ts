@@ -232,6 +232,8 @@ function mergeDuplicateEvent(existing: CodexBridgeTerminalEvent, candidate: Code
   const ownerDeliveryState = existing.ownerDeliveryState === undefined || candidate.ownerDeliveryState === undefined
     ? undefined : deliveryStatePriority(candidate.ownerDeliveryState) > deliveryStatePriority(existing.ownerDeliveryState)
       ? candidate.ownerDeliveryState : existing.ownerDeliveryState;
+  const ownerDeliveryAckIndependent = existing.ownerDeliveryAckIndependent === true
+    || (!existing.acknowledgedAt && candidate.ownerDeliveryAckIndependent === true);
   return {
     ...preferred,
     ...(ownerTabId !== undefined && ownerConversationId !== undefined && ownerMuted !== undefined && ownerMuteRevision !== undefined
@@ -239,6 +241,7 @@ function mergeDuplicateEvent(existing: CodexBridgeTerminalEvent, candidate: Code
       : {}),
     ...(acknowledgedAt !== undefined ? { acknowledgedAt } : {}),
     ...(ownerDeliveryState !== undefined ? { ownerDeliveryState } : {}),
+    ...(ownerDeliveryAckIndependent ? { ownerDeliveryAckIndependent: true } : {}),
   };
 }
 

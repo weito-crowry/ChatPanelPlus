@@ -335,8 +335,10 @@ test('新しい保存済みterminal eventだけowner identity callbackへ渡し�
   h.advance(30_000);
   await h.monitor.refreshAlarm();
   assert.equal(dispatches.length, 1);
-  assert.equal((await h.monitor.listEvents())[0]?.ownerTabId, 7);
-  assert.equal((await h.monitor.listEvents())[0]?.notificationReason, 'muted');
+  const savedEvent = (await h.monitor.listEvents())[0];
+  assert.equal(savedEvent?.ownerTabId, 7);
+  assert.equal(savedEvent?.notificationReason, 'muted');
+  assert.equal(savedEvent?.ownerDeliveryAckIndependent, true);
   const restored = new CodexBridgeThreadMonitor(h.storage, h.alarms, async () => ({ connectionId: 'connection-A' }), {
     onTerminalEventSaved: async (event) => { dispatches.push(event.eventId); },
   });

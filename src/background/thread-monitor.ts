@@ -400,6 +400,7 @@ export class CodexBridgeThreadMonitor {
         } : {}),
         notificationState: 'pending', notificationReason: null,
         ownerDeliveryState: success.ownerConversationId ? 'pending' : 'skipped',
+        ...(success.ownerConversationId ? { ownerDeliveryAckIndependent: true } : {}),
         ...(success.ownerTabId !== undefined && success.ownerConversationId !== undefined
           && success.ownerMuted !== undefined && success.ownerMuteRevision !== undefined
           ? {
